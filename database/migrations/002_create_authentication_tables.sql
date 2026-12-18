@@ -1,0 +1,30 @@
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  email VARCHAR(320) NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS accessibility_profiles (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  font_size VARCHAR(20) NOT NULL DEFAULT 'normal',
+  high_contrast BOOLEAN NOT NULL DEFAULT FALSE,
+  large_targets BOOLEAN NOT NULL DEFAULT FALSE,
+  simplified_navigation BOOLEAN NOT NULL DEFAULT FALSE,
+  read_aloud BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT accessibility_profiles_font_size_check
+    CHECK (font_size IN ('normal', 'large', 'extra-large'))
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  sid VARCHAR NOT NULL PRIMARY KEY,
+  sess JSON NOT NULL,
+  expire TIMESTAMP(6) NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS sessions_expire_idx
+  ON sessions (expire);

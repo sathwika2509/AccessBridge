@@ -10,8 +10,14 @@
     "db:seed": "node src/scripts/seed.js"
   },
   "dependencies": {
+    "bcrypt": "^6.0.0",
+    "connect-pg-simple": "^10.0.0",
     "dotenv": "^16.6.1",
     "express": "^5.1.0",
+    "express-session": "^1.19.0",
     "pg": "^8.16.3"
+  },
+  "allowScripts": {
+    "bcrypt@6.0.0": true
   }
 }

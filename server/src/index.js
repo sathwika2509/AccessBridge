@@ -1,12 +1,38 @@
 import 'dotenv/config';
 import express from 'express';
+import session from 'express-session';
+import connectPgSimple from 'connect-pg-simple';
 import { pool } from './db.js';
 import learningMaterialsRouter from './routes/learningMaterials.js';
 
 const app = express();
 const port = process.env.PORT || 3000;
+const sessionSecret = process.env.SESSION_SECRET;
+
+if (!sessionSecret) {
+  throw new Error('SESSION_SECRET is not set. Add a long, random value to server/.env.');
+}
+
+const PgSessionStore = connectPgSimple(session);
 
 app.use(express.json());
+app.use(session({
+  store: new PgSessionStore({
+    pool,
+    tableName: 'sessions',
+    createTableIfMissing: false,
+  }),
+  secret: sessionSecret,
+  resave: false,
+  saveUninitialized: false,
+  cookie: {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: 24 * 60 * 60 * 1000,
+  },
+}));
+
 app.use('/api/learning-materials', learningMaterialsRouter);
 
 app.get('/api/health', (request, response) => {
