@@ -1,0 +1,11 @@
+{
+  "name": "accessbridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A personalised digital accessibility platform",
+  "scripts": {
+    "dev:client": "npm --prefix client run dev",
+    "dev:server": "npm --prefix server run dev",
+    "build": "npm --prefix client run build"
+  }
+}
