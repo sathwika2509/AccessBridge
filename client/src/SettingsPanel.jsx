@@ -4,6 +4,49 @@ const fontSizes = [
   { value: 'extra-large', label: 'Extra large', detail: 'The largest text setting' },
 ];
 
+const lineSpacingOptions = [
+  { value: 'normal', label: 'Normal' },
+  { value: 'relaxed', label: 'Relaxed' },
+  { value: 'wide', label: 'Wide' },
+];
+
+const letterSpacingOptions = [
+  { value: 'normal', label: 'Normal' },
+  { value: 'wide', label: 'Wide' },
+  { value: 'extra-wide', label: 'Extra wide' },
+];
+
+const readingWidthOptions = [
+  { value: 'narrow', label: 'Narrow' },
+  { value: 'comfortable', label: 'Comfortable' },
+  { value: 'wide', label: 'Wide' },
+];
+
+function ChoiceFieldset({ legend, name, options, value, onChange }) {
+  return (
+    <fieldset className="reading-choice-fieldset">
+      <legend className="setting-label">{legend}</legend>
+      <div className="reading-choice-options">
+        {options.map((option) => (
+          <label
+            className={`reading-choice-option${value === option.value ? ' selected' : ''}`}
+            key={option.value}
+          >
+            <input
+              type="radio"
+              name={name}
+              value={option.value}
+              checked={value === option.value}
+              onChange={() => onChange(option.value)}
+            />
+            <span>{option.label}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 function SwitchRow({ id, label, description, checked, onChange }) {
   return (
     <div className="setting-row">
@@ -84,6 +127,30 @@ export default function SettingsPanel({ preferences, onChange, onReset, saveMess
             onChange={(value) => onChange('highContrast', value)}
           />
           <div className="settings-divider" />
+          <ChoiceFieldset
+            legend="Line spacing"
+            name="line-spacing"
+            options={lineSpacingOptions}
+            value={preferences.lineSpacing}
+            onChange={(value) => onChange('lineSpacing', value)}
+          />
+          <div className="settings-divider" />
+          <ChoiceFieldset
+            legend="Letter spacing"
+            name="letter-spacing"
+            options={letterSpacingOptions}
+            value={preferences.letterSpacing}
+            onChange={(value) => onChange('letterSpacing', value)}
+          />
+          <div className="settings-divider" />
+          <ChoiceFieldset
+            legend="Reading width"
+            name="reading-width"
+            options={readingWidthOptions}
+            value={preferences.readingWidth}
+            onChange={(value) => onChange('readingWidth', value)}
+          />
+          <div className="settings-divider" />
           <SwitchRow
             id="large-targets"
             label="Larger interaction targets"
@@ -110,12 +177,34 @@ export default function SettingsPanel({ preferences, onChange, onReset, saveMess
           />
           <div className="settings-divider" />
           <SwitchRow
+            id="distraction-free"
+            label="Distraction-free reading"
+            description="Hide the sidebar and top bar while reading a lesson."
+            checked={preferences.distractionFree}
+            onChange={(value) => onChange('distractionFree', value)}
+          />
+          <div className="settings-divider" />
+          <SwitchRow
             id="read-aloud"
             label="Read-aloud controls"
             description="Show browser speech controls in the learning workspace when supported."
             checked={preferences.readAloud}
             onChange={(value) => onChange('readAloud', value)}
           />
+          <div className="settings-divider" />
+          <div className="speech-rate-setting">
+            <label htmlFor="speech-rate" className="setting-label">Read-aloud speed</label>
+            <select
+              id="speech-rate"
+              value={preferences.speechRate}
+              onChange={(event) => onChange('speechRate', Number(event.target.value))}
+            >
+              <option value="0.75">Slow</option>
+              <option value="1">Normal</option>
+              <option value="1.25">Faster</option>
+              <option value="1.5">Fast</option>
+            </select>
+          </div>
           <div className="settings-note" role="note">
             <span className="note-icon" aria-hidden="true">i</span>
             <p>{isSignedIn

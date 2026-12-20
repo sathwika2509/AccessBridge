@@ -3,6 +3,9 @@ import { assertDatabaseConfig, pool } from '../db.js';
 
 const router = Router();
 const FONT_SIZES = ['normal', 'large', 'extra-large'];
+const LINE_SPACING = ['normal', 'relaxed', 'wide'];
+const LETTER_SPACING = ['normal', 'wide', 'extra-wide'];
+const READING_WIDTH = ['narrow', 'comfortable', 'wide'];
 
 function getAuthenticatedUserId(request) {
   const userId = request.session?.userId;
@@ -16,6 +19,11 @@ function formatProfile(row) {
     largeTargets: row.large_targets,
     simplifiedNavigation: row.simplified_navigation,
     readAloud: row.read_aloud,
+    lineSpacing: row.line_spacing,
+    letterSpacing: row.letter_spacing,
+    readingWidth: row.reading_width,
+    distractionFree: row.distraction_free,
+    speechRate: Number(row.speech_rate),
   };
 }
 
@@ -33,7 +41,9 @@ router.get('/', async (request, response) => {
 
     const result = await pool.query(
       `SELECT font_size, high_contrast, large_targets,
-              simplified_navigation, read_aloud
+              simplified_navigation, read_aloud,
+              line_spacing, letter_spacing, reading_width,
+              distraction_free, speech_rate
        FROM accessibility_profiles
        WHERE user_id = $1`,
       [userId],
@@ -71,6 +81,11 @@ router.put('/', async (request, response) => {
     largeTargets,
     simplifiedNavigation,
     readAloud,
+    lineSpacing,
+    letterSpacing,
+    readingWidth,
+    distractionFree,
+    speechRate,
   } = request.body || {};
 
   if (!FONT_SIZES.includes(fontSize)) {
@@ -84,6 +99,7 @@ router.put('/', async (request, response) => {
     largeTargets,
     simplifiedNavigation,
     readAloud,
+    distractionFree,
   };
 
   for (const [name, value] of Object.entries(booleanPreferences)) {
@@ -92,6 +108,30 @@ router.put('/', async (request, response) => {
         error: `${name} must be a boolean.`,
       });
     }
+  }
+
+  if (!LINE_SPACING.includes(lineSpacing)) {
+    return response.status(400).json({
+      error: 'lineSpacing must be normal, relaxed, or wide.',
+    });
+  }
+
+  if (!LETTER_SPACING.includes(letterSpacing)) {
+    return response.status(400).json({
+      error: 'letterSpacing must be normal, wide, or extra-wide.',
+    });
+  }
+
+  if (!READING_WIDTH.includes(readingWidth)) {
+    return response.status(400).json({
+      error: 'readingWidth must be narrow, comfortable, or wide.',
+    });
+  }
+
+  if (typeof speechRate !== 'number' || !Number.isFinite(speechRate) || speechRate < 0.5 || speechRate > 2) {
+    return response.status(400).json({
+      error: 'speechRate must be a number from 0.5 to 2.',
+    });
   }
 
   try {
@@ -104,16 +144,28 @@ router.put('/', async (request, response) => {
            large_targets = $3,
            simplified_navigation = $4,
            read_aloud = $5,
+           line_spacing = $6,
+           letter_spacing = $7,
+           reading_width = $8,
+           distraction_free = $9,
+           speech_rate = $10,
            updated_at = CURRENT_TIMESTAMP
-       WHERE user_id = $6
+       WHERE user_id = $11
        RETURNING font_size, high_contrast, large_targets,
-                 simplified_navigation, read_aloud`,
+                 simplified_navigation, read_aloud,
+                 line_spacing, letter_spacing, reading_width,
+                 distraction_free, speech_rate`,
       [
         fontSize,
         highContrast,
         largeTargets,
         simplifiedNavigation,
         readAloud,
+        lineSpacing,
+        letterSpacing,
+        readingWidth,
+        distractionFree,
+        speechRate,
         userId,
       ],
     );

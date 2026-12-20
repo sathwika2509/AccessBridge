@@ -7,6 +7,7 @@ import { pool } from './db.js';
 import learningMaterialsRouter from './routes/learningMaterials.js';
 import authRouter from './routes/auth.js';
 import accessibilityProfileRouter from './routes/accessibilityProfile.js';
+import documentsRouter from './routes/documents.js';
 
 const app = express();
 const port = process.env.PORT || 3000;
@@ -45,6 +46,9 @@ app.use('/api/auth', authRouter);
 
 // Accessibility profile routes
 app.use('/api/accessibility-profile', accessibilityProfileRouter);
+
+// Document Accessibility Studio routes
+app.use('/api/documents', documentsRouter);
 
 // General health check
 app.get('/api/health', (request, response) => {

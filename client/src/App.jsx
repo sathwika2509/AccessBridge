@@ -10,6 +10,7 @@ import {
 import AuthPage from './AuthPage.jsx';
 import LearningWorkspace from './LearningWorkspace.jsx';
 import SettingsPanel from './SettingsPanel.jsx';
+import DocumentStudio from './DocumentStudio.jsx';
 
 const DEFAULT_PREFERENCES = {
   fontSize: 'normal',
@@ -17,11 +18,17 @@ const DEFAULT_PREFERENCES = {
   largeTargets: false,
   simplifiedNavigation: false,
   readAloud: true,
+  lineSpacing: 'normal',
+  letterSpacing: 'normal',
+  readingWidth: 'comfortable',
+  distractionFree: false,
+  speechRate: 1,
 };
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', description: 'Your overview' },
   { id: 'learning', label: 'Learning', description: 'Read and practise' },
+  { id: 'studio', label: 'Document Studio', description: 'Upload and read' },
   { id: 'settings', label: 'Accessibility', description: 'Make it yours' },
 ];
 
@@ -31,10 +38,20 @@ function loadPreferences() {
     if (!saved) return DEFAULT_PREFERENCES;
     const parsed = JSON.parse(saved);
     const validFontSizes = ['normal', 'large', 'extra-large'];
+    const validLineSpacing = ['normal', 'relaxed', 'wide'];
+    const validLetterSpacing = ['normal', 'wide', 'extra-wide'];
+    const validReadingWidths = ['narrow', 'comfortable', 'wide'];
     return {
       ...DEFAULT_PREFERENCES,
       ...parsed,
       fontSize: validFontSizes.includes(parsed.fontSize) ? parsed.fontSize : DEFAULT_PREFERENCES.fontSize,
+      lineSpacing: validLineSpacing.includes(parsed.lineSpacing) ? parsed.lineSpacing : DEFAULT_PREFERENCES.lineSpacing,
+      letterSpacing: validLetterSpacing.includes(parsed.letterSpacing) ? parsed.letterSpacing : DEFAULT_PREFERENCES.letterSpacing,
+      readingWidth: validReadingWidths.includes(parsed.readingWidth) ? parsed.readingWidth : DEFAULT_PREFERENCES.readingWidth,
+      distractionFree: typeof parsed.distractionFree === 'boolean' ? parsed.distractionFree : DEFAULT_PREFERENCES.distractionFree,
+      speechRate: typeof parsed.speechRate === 'number' && parsed.speechRate >= 0.5 && parsed.speechRate <= 2
+        ? parsed.speechRate
+        : DEFAULT_PREFERENCES.speechRate,
     };
   } catch {
     return DEFAULT_PREFERENCES;
@@ -58,6 +75,9 @@ function NavIcon({ name }) {
   }
   if (name === 'learning') {
     return <svg {...sharedProps}><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21z" /><path d="M4 5.5v13A2.5 2.5 0 0 1 6.5 16H20M8 7h8M8 10h8" /></svg>;
+  }
+  if (name === 'studio') {
+    return <svg {...sharedProps}><path d="M14.5 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8.5z" /><path d="M14.5 3v5.5H20M8 12h8M8 16h6" /></svg>;
   }
   return <svg {...sharedProps}><circle cx="12" cy="12" r="3" /><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a7.7 7.7 0 0 1-1.5.9l-.3 1.8h-2.8l-.3-1.8a7.7 7.7 0 0 1-1.5-.9l-1.7.7-1.4-2.4 1.4-1.1a7 7 0 0 1 0-1.8l-1.4-1.1 1.4-2.4 1.7.7a7.7 7.7 0 0 1 1.5-.9l.3-1.8h2.8l.3 1.8a7.7 7.7 0 0 1 1.5.9l1.7-.7 1.4 2.4-1.4 1.1a7 7 0 0 1 0 1.7z" transform="translate(-1 -1) scale(1.08)" /></svg>;
 }
@@ -102,6 +122,9 @@ function Dashboard({ preferences, isConnected, onNavigate, user, authStatus }) {
     { label: 'Large targets', value: preferences.largeTargets ? 'On' : 'Off' },
     { label: 'Simplified navigation', value: preferences.simplifiedNavigation ? 'On' : 'Off' },
     { label: 'Read aloud', value: preferences.readAloud ? 'On' : 'Off' },
+    { label: 'Line spacing', value: preferences.lineSpacing },
+    { label: 'Letter spacing', value: preferences.letterSpacing },
+    { label: 'Reading width', value: preferences.readingWidth },
   ];
 
   return (
@@ -262,6 +285,9 @@ export default function App() {
     root.dataset.highContrast = String(preferences.highContrast);
     root.dataset.largeTargets = String(preferences.largeTargets);
     root.dataset.simplifiedNavigation = String(preferences.simplifiedNavigation);
+    root.dataset.lineSpacing = preferences.lineSpacing;
+    root.dataset.letterSpacing = preferences.letterSpacing;
+    root.dataset.readingWidth = preferences.readingWidth;
   }, [preferences]);
 
   useEffect(() => {
@@ -325,7 +351,10 @@ export default function App() {
         || profileLoadSequenceRef.current !== loadSequence
       ) return;
 
-      const loadedPreferences = result.profile;
+      const loadedPreferences = {
+        ...DEFAULT_PREFERENCES,
+        ...result.profile,
+      };
       lastSavedProfileRef.current = JSON.stringify(loadedPreferences);
       setPreferences(loadedPreferences);
       setProfileStatus('loaded');
@@ -572,7 +601,14 @@ export default function App() {
               authStatus={authStatus}
             />
           )}
-          {activePage === 'learning' && <LearningWorkspace readAloudEnabled={preferences.readAloud} />}
+          {activePage === 'studio' && <DocumentStudio readingPreferences={preferences} />}
+          {activePage === 'learning' && (
+            <LearningWorkspace
+              readAloudEnabled={preferences.readAloud}
+              readingPreferences={preferences}
+              onReadingPreferenceChange={updatePreference}
+            />
+          )}
           {activePage === 'settings' && (
             <SettingsPanel
               preferences={preferences}

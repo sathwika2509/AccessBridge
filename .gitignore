@@ -4,6 +4,10 @@ node_modules/
 # Build output
 dist/
 
+# Temporary document uploads
+server/uploads/documents/*
+!server/uploads/documents/.gitkeep
+
 # Local environment variables (keep .env.example files tracked)
 .env
 .env.*

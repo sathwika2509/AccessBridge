@@ -76,3 +76,44 @@ export function getLearningMaterial(id) {
 export function getLearningMaterialExercises(id) {
   return getJson(`/learning-materials/${encodeURIComponent(id)}/exercises`);
 }
+
+export function uploadDocument(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const formData = new FormData();
+    formData.append('document', file);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE_URL.replace(/\/$/, '')}/documents/upload`, true);
+    xhr.withCredentials = true;
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && typeof onProgress === 'function') {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    };
+
+    xhr.onload = () => {
+      let result;
+      try {
+        result = JSON.parse(xhr.responseText);
+      } catch {
+        reject(new Error('The server returned an invalid response.'));
+        return;
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(result);
+      } else {
+        const error = new Error(result.error || `Server returned HTTP ${xhr.status}`);
+        error.status = xhr.status;
+        reject(error);
+      }
+    };
+
+    xhr.onerror = () => reject(new Error('Unable to reach the server. Check your connection and try again.'));
+    xhr.onabort = () => reject(new Error('The document upload was cancelled.'));
+    xhr.send(formData);
+
+    return xhr;
+  });
+}

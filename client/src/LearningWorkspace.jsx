@@ -1,9 +1,37 @@
 import { useEffect, useRef, useState } from 'react';
 import { getLearningMaterial, getLearningMaterials } from './api.js';
 
-function SpeechControls({ text }) {
+function splitSentences(text) {
+  if (!text) return [];
+  const matches = text.match(/[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/g);
+  return matches ? matches.map((sentence) => sentence.trim()).filter(Boolean) : [text];
+}
+
+function buildReadingSegments(material, content) {
+  if (!material) return [];
+  const segments = [];
+
+  function addSentences(scope, sectionIndex, text) {
+    splitSentences(text).forEach((sentence) => {
+      segments.push({ index: segments.length, scope, sectionIndex, text: sentence });
+    });
+  }
+
+  addSentences('title', null, material.title);
+  addSentences('intro', null, material.introduction);
+
+  content.forEach((section, sectionIndex) => {
+    addSentences('heading', sectionIndex, section.heading);
+    addSentences('body', sectionIndex, section.body);
+  });
+
+  return segments;
+}
+
+function SpeechControls({ segments, speechRate, onHighlight }) {
   const [speechMessage, setSpeechMessage] = useState('');
-  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [speechStatus, setSpeechStatus] = useState('stopped');
+  const [boundaryHighlightingSupported, setBoundaryHighlightingSupported] = useState(false);
   const supported = typeof window !== 'undefined'
     && 'speechSynthesis' in window
     && 'SpeechSynthesisUtterance' in window;
@@ -11,8 +39,9 @@ function SpeechControls({ text }) {
 
   useEffect(() => () => {
     utteranceRef.current = null;
+    onHighlight(null);
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-  }, []);
+  }, [onHighlight]);
 
   function startReading() {
     if (!supported) {
@@ -22,45 +51,90 @@ function SpeechControls({ text }) {
 
     utteranceRef.current = null;
     window.speechSynthesis.cancel();
+    const text = segments.map((segment) => segment.text).join(' ');
     const utterance = new window.SpeechSynthesisUtterance(text);
+    utterance.rate = speechRate;
     utteranceRef.current = utterance;
     utterance.onstart = () => {
       if (utteranceRef.current !== utterance) return;
-      setIsSpeaking(true);
+      setSpeechStatus('speaking');
       setSpeechMessage('Reading the lesson aloud.');
     };
     utterance.onend = () => {
       if (utteranceRef.current !== utterance) return;
       utteranceRef.current = null;
-      setIsSpeaking(false);
+      setSpeechStatus('stopped');
+      onHighlight(null);
       setSpeechMessage('Finished reading the lesson.');
     };
     utterance.onerror = () => {
       if (utteranceRef.current !== utterance) return;
       utteranceRef.current = null;
-      setIsSpeaking(false);
+      setSpeechStatus('stopped');
+      onHighlight(null);
       setSpeechMessage('The browser could not read this lesson aloud. You can still use the text and transcript.');
     };
+    utterance.onboundary = (event) => {
+      if (typeof event.charIndex !== 'number') return;
+      setBoundaryHighlightingSupported(true);
+
+      let segmentStart = 0;
+      for (let index = 0; index < segments.length; index += 1) {
+        const segmentEnd = segmentStart + segments[index].text.length;
+        if (event.charIndex >= segmentStart && event.charIndex <= segmentEnd) {
+          onHighlight(index);
+          break;
+        }
+        segmentStart = segmentEnd + 1;
+      }
+    };
+
     window.speechSynthesis.speak(utterance);
+  }
+
+  function pauseReading() {
+    if (supported && speechStatus === 'speaking') {
+      window.speechSynthesis.pause();
+      setSpeechStatus('paused');
+      setSpeechMessage('Read aloud paused.');
+    }
+  }
+
+  function resumeReading() {
+    if (supported && speechStatus === 'paused') {
+      window.speechSynthesis.resume();
+      setSpeechStatus('speaking');
+      setSpeechMessage('Reading the lesson aloud.');
+    }
   }
 
   function stopReading() {
     utteranceRef.current = null;
     if (supported) window.speechSynthesis.cancel();
-    setIsSpeaking(false);
+    setSpeechStatus('stopped');
+    onHighlight(null);
     setSpeechMessage('Read aloud stopped.');
   }
 
   return (
     <div className="speech-controls">
-      <button className="button button-primary" type="button" onClick={startReading}>
-        <span aria-hidden="true">▶</span> Read aloud
+      <button className="button button-primary" type="button" onClick={startReading} disabled={speechStatus !== 'stopped'}>
+        <span aria-hidden="true">▶</span> Play
       </button>
-      <button className="button button-secondary" type="button" onClick={stopReading} disabled={!isSpeaking}>
-        <span aria-hidden="true">■</span> Stop reading
+      <button className="button button-secondary" type="button" onClick={pauseReading} disabled={speechStatus !== 'speaking'}>
+        <span aria-hidden="true">Ⅱ</span> Pause
+      </button>
+      <button className="button button-secondary" type="button" onClick={resumeReading} disabled={speechStatus !== 'paused'}>
+        <span aria-hidden="true">▶</span> Resume
+      </button>
+      <button className="button button-secondary" type="button" onClick={stopReading} disabled={speechStatus === 'stopped'}>
+        <span aria-hidden="true">■</span> Stop
       </button>
       <p className="speech-message" role="status" aria-live="polite">{speechMessage}</p>
       {!supported && <p className="support-note">Your browser does not support speech playback. The lesson text and transcript remain available.</p>}
+      {supported && !boundaryHighlightingSupported && speechStatus !== 'stopped' && (
+        <p className="support-note">Sentence highlighting is unavailable in this browser. Read-aloud is still active.</p>
+      )}
     </div>
   );
 }
@@ -148,7 +222,7 @@ function ComprehensionCheck({ exercises }) {
   );
 }
 
-export default function LearningWorkspace({ readAloudEnabled }) {
+export default function LearningWorkspace({ readAloudEnabled, readingPreferences = {}, onReadingPreferenceChange }) {
   const [materials, setMaterials] = useState([]);
   const [selectedId, setSelectedId] = useState('');
   const [material, setMaterial] = useState(null);
@@ -157,6 +231,8 @@ export default function LearningWorkspace({ readAloudEnabled }) {
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
+  const [activeSegmentIndex, setActiveSegmentIndex] = useState(null);
+  const [readingModeActive, setReadingModeActive] = useState(Boolean(readingPreferences.distractionFree));
 
   useEffect(() => {
     let isCurrent = true;
@@ -215,9 +291,36 @@ export default function LearningWorkspace({ readAloudEnabled }) {
   }, [selectedId, reloadKey]);
 
   const content = Array.isArray(material?.content) ? material.content : [];
-  const speechText = material
-    ? `${material.title}. ${material.introduction} ${content.map((section) => `${section.heading}. ${section.body}`).join(' ')}`
-    : '';
+  const readingSegments = buildReadingSegments(material, content);
+
+  useEffect(() => {
+    setReadingModeActive(Boolean(readingPreferences.distractionFree));
+  }, [readingPreferences.distractionFree]);
+
+  useEffect(() => {
+    document.documentElement.dataset.readingMode = String(readingModeActive);
+  }, [readingModeActive]);
+
+  useEffect(() => () => {
+    document.documentElement.dataset.readingMode = 'false';
+  }, []);
+
+  function renderSegmentText(scope, sectionIndex) {
+    return readingSegments
+      .filter((segment) => segment.scope === scope && (
+        scope === 'title'
+        || scope === 'intro'
+        || segment.sectionIndex === sectionIndex
+      ))
+      .map((segment) => (
+        <span
+          className={activeSegmentIndex === segment.index ? 'spoken-segment active-spoken-segment' : 'spoken-segment'}
+          key={`${scope}-${sectionIndex}-${segment.index}`}
+        >
+          {segment.text}{' '}
+        </span>
+      ));
+  }
 
   return (
     <section className="page-content" aria-labelledby="learning-heading">
@@ -227,7 +330,23 @@ export default function LearningWorkspace({ readAloudEnabled }) {
           <h1 id="learning-heading" tabIndex="-1">Learning workspace</h1>
           <p className="page-intro">Browse practical lessons, read the provided transcript, and check your understanding.</p>
         </div>
-        {material && <span className="reading-time"><span aria-hidden="true">◷</span> {material.reading_minutes} minute read</span>}
+        {material && (
+          <div className="reading-mode-actions">
+            <span className="reading-time"><span aria-hidden="true">◷</span> {material.reading_minutes} minute read</span>
+            <button
+              className="button button-secondary"
+              type="button"
+              aria-pressed={readingModeActive}
+              onClick={() => {
+                const nextValue = !readingModeActive;
+                setReadingModeActive(nextValue);
+                onReadingPreferenceChange?.('distractionFree', nextValue);
+              }}
+            >
+              {readingModeActive ? 'Exit reading mode' : 'Reading mode'}
+            </button>
+          </div>
+        )}
       </div>
 
       {listLoading && (
@@ -271,11 +390,17 @@ export default function LearningWorkspace({ readAloudEnabled }) {
         <>
           <article className="panel lesson-panel" aria-labelledby="lesson-title">
             <div className="lesson-meta">{material.category} · {material.reading_minutes} minute read</div>
-            <h2 id="lesson-title">{material.title}</h2>
-            <p className="lesson-lead">{material.introduction}</p>
+            <h2 id="lesson-title">
+              {renderSegmentText('title')}
+            </h2>
+            <p className="lesson-lead">{renderSegmentText('intro')}</p>
 
             {readAloudEnabled ? (
-              <SpeechControls text={speechText} />
+              <SpeechControls
+                segments={readingSegments}
+                speechRate={readingPreferences.speechRate || 1}
+                onHighlight={setActiveSegmentIndex}
+              />
             ) : (
               <p className="preference-hint">Read-aloud controls are hidden by your current preference. Turn them on in Accessibility settings if you would like to use them.</p>
             )}
@@ -283,8 +408,8 @@ export default function LearningWorkspace({ readAloudEnabled }) {
             <div className="lesson-body">
               {content.map((section, index) => (
                 <section className="lesson-section" key={`${section.heading}-${index}`}>
-                  <h3>{section.heading}</h3>
-                  <p>{section.body}</p>
+                  <h3>{renderSegmentText('heading', index)}</h3>
+                  <p>{renderSegmentText('body', index)}</p>
                 </section>
               ))}
             </div>

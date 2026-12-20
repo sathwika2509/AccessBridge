@@ -5,6 +5,7 @@ import { assertDatabaseConfig, pool } from '../db.js';
 const migrationPaths = [
   new URL('../../../database/migrations/001_create_learning_tables.sql', import.meta.url),
   new URL('../../../database/migrations/002_create_authentication_tables.sql', import.meta.url),
+  new URL('../../../database/migrations/003_add_reading_preferences.sql', import.meta.url),
 ];
 
 async function runMigrations() {
@@ -20,7 +21,7 @@ async function runMigrations() {
     }
 
     await client.query('COMMIT');
-    console.log('Database migrations 001 and 002 completed successfully.');
+    console.log('Database migrations 001, 002 and 003 completed successfully.');
   } catch (error) {
     try {
       await client.query('ROLLBACK');
