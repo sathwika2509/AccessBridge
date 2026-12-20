@@ -3,6 +3,7 @@ import {
   getAccessibilityProfile,
   getCurrentUser,
   getHealth,
+  getLearningMaterials,
   logoutUser,
   updateAccessibilityProfile,
 } from './api.js';
@@ -61,74 +62,174 @@ function NavIcon({ name }) {
   return <svg {...sharedProps}><circle cx="12" cy="12" r="3" /><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a7.7 7.7 0 0 1-1.5.9l-.3 1.8h-2.8l-.3-1.8a7.7 7.7 0 0 1-1.5-.9l-1.7.7-1.4-2.4 1.4-1.1a7 7 0 0 1 0-1.8l-1.4-1.1 1.4-2.4 1.7.7a7.7 7.7 0 0 1 1.5-.9l.3-1.8h2.8l.3 1.8a7.7 7.7 0 0 1 1.5.9l1.7-.7 1.4 2.4-1.4 1.1a7 7 0 0 1 0 1.7z" transform="translate(-1 -1) scale(1.08)" /></svg>;
 }
 
-function Dashboard({ preferences, backendStatus, isConnected, onNavigate }) {
-  const activePreferences = [
-    preferences.fontSize !== 'normal' && `Text size: ${preferences.fontSize === 'large' ? 'Large' : 'Extra large'}`,
-    preferences.highContrast && 'High contrast',
-    preferences.largeTargets && 'Larger targets',
-    preferences.simplifiedNavigation && 'Simplified navigation',
-    preferences.readAloud && 'Read-aloud available',
-  ].filter(Boolean);
+function Dashboard({ preferences, isConnected, onNavigate, user, authStatus }) {
+  const [materials, setMaterials] = useState([]);
+  const [learningLoading, setLearningLoading] = useState(true);
+  const [learningError, setLearningError] = useState('');
+
+  useEffect(() => {
+    let isMounted = true;
+    setLearningLoading(true);
+    setLearningError('');
+
+    getLearningMaterials()
+      .then((result) => {
+        if (!isMounted) return;
+        setMaterials(result.learningMaterials ?? []);
+      })
+      .catch((error) => {
+        if (!isMounted) return;
+        setLearningError(error.message || 'Could not load the learning library.');
+      })
+      .finally(() => {
+        if (isMounted) setLearningLoading(false);
+      });
+
+    return () => { isMounted = false; };
+  }, []);
+
+  const featuredMaterial = materials[0];
+  const displayName = user?.email?.split('@')[0] || '';
+  const fontSizeLabel = preferences.fontSize === 'extra-large'
+    ? 'Extra large'
+    : preferences.fontSize === 'large'
+      ? 'Large'
+      : 'Normal';
+
+  const preferenceItems = [
+    { label: 'Text size', value: fontSizeLabel },
+    { label: 'High contrast', value: preferences.highContrast ? 'On' : 'Off' },
+    { label: 'Large targets', value: preferences.largeTargets ? 'On' : 'Off' },
+    { label: 'Simplified navigation', value: preferences.simplifiedNavigation ? 'On' : 'Off' },
+    { label: 'Read aloud', value: preferences.readAloud ? 'On' : 'Off' },
+  ];
 
   return (
-    <section className="page-content" aria-labelledby="dashboard-heading">
-      <div className="welcome-row">
+    <section className="page-content dashboard-page" aria-labelledby="dashboard-heading">
+      <div className="dashboard-welcome">
         <div>
-          <p className="eyebrow">Your space, your pace</p>
-          <h1 id="dashboard-heading" tabIndex="-1">Welcome to AccessBridge</h1>
-          <p className="page-intro">A calmer place to read, learn and choose how things work for you.</p>
+          <p className="eyebrow">{authStatus === 'authenticated' ? 'Your personalised workspace' : 'Welcome to AccessBridge'}</p>
+          <h1 id="dashboard-heading" tabIndex="-1">
+            {authStatus === 'authenticated' && displayName
+              ? `Welcome back, ${displayName}`
+              : 'Welcome to your learning space'}
+          </h1>
+          <p className="page-intro">Continue a lesson or adjust the way AccessBridge works for you.</p>
         </div>
-        <span className="welcome-mark" aria-hidden="true">A</span>
+        <div className="dashboard-service-status" role="status">
+          <span className={`connection-indicator${isConnected ? ' connected' : ''}`} aria-hidden="true" />
+          <span>{isConnected ? 'Services available' : 'Checking services'}</span>
+        </div>
       </div>
 
-      <div className="dashboard-grid">
-        <article className="panel learning-card">
-          <div className="card-kicker"><span className="status-dot" aria-hidden="true" /> YOUR LEARNING SPACE</div>
-          <h2>Small changes make digital content easier to use.</h2>
-          <p>Explore a short lesson about clear communication, read its transcript, then try two quick questions.</p>
-          <button className="button button-primary" type="button" onClick={() => onNavigate('learning')}>
-            Go to learning <span aria-hidden="true">→</span>
-          </button>
-          <div className="card-illustration" aria-hidden="true"><span>Aa</span><span className="illustration-line" /><span className="illustration-line short" /><span className="illustration-dot">✓</span></div>
+      <div className="dashboard-layout">
+        <article className="panel continue-learning-card" aria-labelledby="continue-learning-heading">
+          <div className="continue-card-heading">
+            <p className="eyebrow">Continue learning</p>
+            <span className="continue-card-icon" aria-hidden="true">Aa</span>
+          </div>
+
+          {learningLoading ? (
+            <p className="dashboard-loading" role="status">Loading your learning library…</p>
+          ) : learningError ? (
+            <div className="dashboard-learning-error" role="alert">
+              <p>{learningError}</p>
+              <button className="button button-secondary" type="button" onClick={() => onNavigate('learning')}>
+                Open learning workspace
+              </button>
+            </div>
+          ) : featuredMaterial ? (
+            <>
+              <div className="continue-card-content">
+                <span className="lesson-category">{featuredMaterial.category}</span>
+                <h2 id="continue-learning-heading">{featuredMaterial.title}</h2>
+                <p>{featuredMaterial.introduction}</p>
+                <span className="dashboard-reading-time"><span aria-hidden="true">◷</span> {featuredMaterial.reading_minutes} minute read</span>
+              </div>
+              <button className="button button-primary continue-button" type="button" onClick={() => onNavigate('learning')}>
+                Continue learning <span aria-hidden="true">→</span>
+              </button>
+            </>
+          ) : (
+            <div>
+              <h2 id="continue-learning-heading">No lessons are available yet</h2>
+              <p>Learning content can be loaded from the database in the workspace.</p>
+              <button className="button button-secondary" type="button" onClick={() => onNavigate('learning')}>
+                Open learning workspace
+              </button>
+            </div>
+          )}
         </article>
 
-        <article className="panel profile-card">
+        <aside className="panel preference-summary" aria-labelledby="preferences-heading">
           <div className="section-title-row">
             <div>
-              <p className="eyebrow">ADAPTIVE EXPERIENCE</p>
-              <h2>Your current setup</h2>
+              <p className="eyebrow">Adaptive experience</p>
+              <h2 id="preferences-heading">Your setup</h2>
             </div>
-            <span className="profile-spark" aria-hidden="true">✳</span>
+            <span className="preference-state" aria-label={authStatus === 'authenticated' ? 'Saved to account' : 'Saved on this device'}>
+              {authStatus === 'authenticated' ? 'Account' : 'Device'}
+            </span>
           </div>
-          <p className="profile-intro">Your choices are active across the app.</p>
-          {activePreferences.length > 0 ? (
-            <ul className="preference-list">
-              {activePreferences.map((preference) => <li key={preference}><span aria-hidden="true">✓</span>{preference}</li>)}
-            </ul>
-          ) : (
-            <p className="default-preferences">Standard display settings are active. Choose what feels right for you.</p>
-          )}
-          <button className="text-button" type="button" onClick={() => onNavigate('settings')}>
-            Adjust your settings <span aria-hidden="true">→</span>
+
+          <dl className="preference-summary-list">
+            {preferenceItems.map((item) => (
+              <div key={item.label}>
+                <dt>{item.label}</dt>
+                <dd>{item.value}</dd>
+              </div>
+            ))}
+          </dl>
+
+          <button className="button button-secondary preferences-button" type="button" onClick={() => onNavigate('settings')}>
+            Adjust accessibility settings <span aria-hidden="true">→</span>
           </button>
-        </article>
+        </aside>
 
-        <article className="panel dashboard-tip dashboard-optional">
-          <div className="icon-tile icon-tile-peach" aria-hidden="true">✦</div>
-          <div>
-            <p className="eyebrow">A NOTE FOR YOU</p>
-            <h2>You are in control</h2>
-            <p>Try different preferences and keep the combination that works best for you. There is no single right setup.</p>
+        <section className="quick-actions" aria-labelledby="quick-actions-heading">
+          <div className="section-title-row">
+            <div>
+              <p className="eyebrow">Quick actions</p>
+              <h2 id="quick-actions-heading">What would you like to do?</h2>
+            </div>
           </div>
-        </article>
 
-        <article className="panel connection-card">
-          <div className="connection-heading">
-            <span className={`connection-indicator${isConnected ? ' connected' : ''}`} aria-hidden="true" />
-            <h2>Service status</h2>
+          <div className="quick-action-grid">
+            <button className="quick-action" type="button" onClick={() => onNavigate('learning')}>
+              <span className="quick-action-icon" aria-hidden="true">Aa</span>
+              <span>
+                <strong>Open learning</strong>
+                <small>Read lessons and complete exercises</small>
+              </span>
+              <span className="quick-action-arrow" aria-hidden="true">→</span>
+            </button>
+
+            <button className="quick-action" type="button" onClick={() => onNavigate('settings')}>
+              <span className="quick-action-icon" aria-hidden="true">Aa</span>
+              <span>
+                <strong>Accessibility settings</strong>
+                <small>Change how the interface works</small>
+              </span>
+              <span className="quick-action-arrow" aria-hidden="true">→</span>
+            </button>
+
+            {authStatus !== 'authenticated' && (
+              <button className="quick-action" type="button" onClick={() => onNavigate('login')}>
+                <span className="quick-action-icon" aria-hidden="true">↗</span>
+                <span>
+                  <strong>Sign in</strong>
+                  <small>Load your saved account preferences</small>
+                </span>
+                <span className="quick-action-arrow" aria-hidden="true">→</span>
+              </button>
+            )}
           </div>
-          <p className="connection-status">{backendStatus}</p>
-          <p className="optional-detail">The learning content is available in this app; this status checks the project API.</p>
+        </section>
+
+        <article className="panel dashboard-support" aria-labelledby="support-heading">
+          <p className="eyebrow">Built for individual needs</p>
+          <h2 id="support-heading">Your preferences stay visible and adjustable</h2>
+          <p>AccessBridge can be changed at any time. The setup above reflects the options currently active on this page.</p>
         </article>
       </div>
     </section>
@@ -467,6 +568,8 @@ export default function App() {
               backendStatus={backendStatus}
               isConnected={isConnected}
               onNavigate={navigateTo}
+              user={user}
+              authStatus={authStatus}
             />
           )}
           {activePage === 'learning' && <LearningWorkspace readAloudEnabled={preferences.readAloud} />}
