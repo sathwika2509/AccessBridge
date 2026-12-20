@@ -29,6 +29,14 @@ function postJson(path, body) {
   });
 }
 
+function putJson(path, body) {
+  return requestJson(path, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
 export function getHealth() {
   return getJson('/health');
 }
@@ -47,6 +55,14 @@ export function loginUser(email, password) {
 
 export function logoutUser() {
   return postJson('/auth/logout', {});
+}
+
+export function getAccessibilityProfile() {
+  return getJson('/accessibility-profile');
+}
+
+export function updateAccessibilityProfile(preferences) {
+  return putJson('/accessibility-profile', preferences);
 }
 
 export function getLearningMaterials() {

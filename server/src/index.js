@@ -6,6 +6,7 @@ import connectPgSimple from 'connect-pg-simple';
 import { pool } from './db.js';
 import learningMaterialsRouter from './routes/learningMaterials.js';
 import authRouter from './routes/auth.js';
+import accessibilityProfileRouter from './routes/accessibilityProfile.js';
 
 const app = express();
 const port = process.env.PORT || 3000;
@@ -41,6 +42,9 @@ app.use('/api/learning-materials', learningMaterialsRouter);
 
 // Authentication routes
 app.use('/api/auth', authRouter);
+
+// Accessibility profile routes
+app.use('/api/accessibility-profile', accessibilityProfileRouter);
 
 // General health check
 app.get('/api/health', (request, response) => {

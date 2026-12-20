@@ -27,7 +27,7 @@ function SwitchRow({ id, label, description, checked, onChange }) {
   );
 }
 
-export default function SettingsPanel({ preferences, onChange, onReset, saveMessage }) {
+export default function SettingsPanel({ preferences, onChange, onReset, saveMessage, isSignedIn }) {
   return (
     <section className="page-content" aria-labelledby="settings-heading">
       <div className="page-heading">
@@ -118,7 +118,9 @@ export default function SettingsPanel({ preferences, onChange, onReset, saveMess
           />
           <div className="settings-note" role="note">
             <span className="note-icon" aria-hidden="true">i</span>
-            <p>These choices are saved in this browser on this device. They are not sent to a server.</p>
+            <p>{isSignedIn
+              ? 'These choices are saved to your account and restored whenever you sign in.'
+              : 'These choices are saved in this browser on this device. They are not sent to a server.'}</p>
           </div>
         </div>
       </div>

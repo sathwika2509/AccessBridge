@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { getCurrentUser, getHealth, logoutUser } from './api.js';
+import {
+  getAccessibilityProfile,
+  getCurrentUser,
+  getHealth,
+  logoutUser,
+  updateAccessibilityProfile,
+} from './api.js';
 import AuthPage from './AuthPage.jsx';
 import LearningWorkspace from './LearningWorkspace.jsx';
 import SettingsPanel from './SettingsPanel.jsx';
@@ -142,7 +148,12 @@ export default function App() {
   const [logoutError, setLogoutError] = useState('');
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [sessionCheckAttempt, setSessionCheckAttempt] = useState(0);
+  const [profileStatus, setProfileStatus] = useState('checking');
   const previousPage = useRef(activePage);
+  const activeUserIdRef = useRef(null);
+  const profileLoadSequenceRef = useRef(0);
+  const profileSaveSequenceRef = useRef(0);
+  const lastSavedProfileRef = useRef('');
 
   useEffect(() => {
     const root = document.documentElement;
@@ -150,14 +161,86 @@ export default function App() {
     root.dataset.highContrast = String(preferences.highContrast);
     root.dataset.largeTargets = String(preferences.largeTargets);
     root.dataset.simplifiedNavigation = String(preferences.simplifiedNavigation);
+  }, [preferences]);
+
+  useEffect(() => {
+    if (profileStatus === 'guest') {
+      try {
+        localStorage.setItem('accessbridge-preferences', JSON.stringify(preferences));
+      } catch {
+        setSaveMessage('Preferences are active for this visit but could not be saved in this browser.');
+      }
+      return undefined;
+    }
+
+    if (profileStatus !== 'loaded') return undefined;
+
+    const serializedPreferences = JSON.stringify(preferences);
+    if (serializedPreferences === lastSavedProfileRef.current) return undefined;
+
+    const userId = activeUserIdRef.current;
+    if (!userId) return undefined;
+
+    const saveSequence = ++profileSaveSequenceRef.current;
+    setSaveMessage('Saving your preferences…');
+
+    const timeoutId = window.setTimeout(async () => {
+      try {
+        await updateAccessibilityProfile(preferences);
+        if (
+          activeUserIdRef.current !== userId
+          || profileSaveSequenceRef.current !== saveSequence
+        ) return;
+
+        lastSavedProfileRef.current = serializedPreferences;
+        setSaveMessage('Your preferences are saved to your account.');
+      } catch (error) {
+        if (
+          activeUserIdRef.current !== userId
+          || profileSaveSequenceRef.current !== saveSequence
+        ) return;
+
+        setSaveMessage(error.status
+          ? 'Could not save your preferences. Please try again.'
+          : 'Could not reach the server. Your preferences could not be saved.');
+      }
+    }, 300);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [preferences, profileStatus]);
+
+  async function loadProfileForUser(authenticatedUser) {
+    const userId = authenticatedUser.id;
+    const loadSequence = ++profileLoadSequenceRef.current;
+    ++profileSaveSequenceRef.current;
+    activeUserIdRef.current = userId;
+    setProfileStatus('loading');
+    setSaveMessage('Loading your saved preferences…');
 
     try {
-      localStorage.setItem('accessbridge-preferences', JSON.stringify(preferences));
-      setSaveMessage('Your preferences are saved on this device.');
-    } catch {
-      setSaveMessage('Preferences are active for this visit but could not be saved in this browser.');
+      const result = await getAccessibilityProfile();
+      if (
+        activeUserIdRef.current !== userId
+        || profileLoadSequenceRef.current !== loadSequence
+      ) return;
+
+      const loadedPreferences = result.profile;
+      lastSavedProfileRef.current = JSON.stringify(loadedPreferences);
+      setPreferences(loadedPreferences);
+      setProfileStatus('loaded');
+      setSaveMessage('Your account preferences are loaded.');
+    } catch (error) {
+      if (
+        activeUserIdRef.current !== userId
+        || profileLoadSequenceRef.current !== loadSequence
+      ) return;
+
+      setProfileStatus('error');
+      setSaveMessage(error.status === 401
+        ? 'Your session ended before preferences could be loaded.'
+        : 'Could not load your account preferences. Database saving is paused.');
     }
-  }, [preferences]);
+  }
 
   useEffect(() => {
     let isMounted = true;
@@ -167,16 +250,25 @@ export default function App() {
         setUser(result.user);
         setAuthStatus('authenticated');
         setAuthError('');
+        void loadProfileForUser(result.user);
       })
       .catch((error) => {
         if (!isMounted) return;
+        ++profileLoadSequenceRef.current;
+        ++profileSaveSequenceRef.current;
+        activeUserIdRef.current = null;
         setUser(null);
         if (error.status === 401) {
           setAuthStatus('anonymous');
           setAuthError('');
+          setProfileStatus('guest');
+          setPreferences(loadPreferences());
+          setSaveMessage('Your preferences are saved on this device.');
         } else {
           setAuthStatus('error');
           setAuthError('Could not check your sign-in status. Try again.');
+          setProfileStatus('error');
+          setSaveMessage('Could not check sign-in status. Database saving is paused.');
         }
       });
     return () => { isMounted = false; };
@@ -208,11 +300,19 @@ export default function App() {
 
   function updatePreference(name, value) {
     setPreferences((current) => ({ ...current, [name]: value }));
+
+    if (profileStatus === 'guest') {
+      setSaveMessage('Your preference changed and is saved on this device.');
+    }
   }
 
   function resetPreferences() {
     setPreferences({ ...DEFAULT_PREFERENCES });
-    setSaveMessage('Preferences reset to the defaults.');
+    setSaveMessage(profileStatus === 'guest'
+      ? 'Preferences reset to the defaults and saved on this device.'
+      : profileStatus === 'loaded'
+        ? 'Preferences reset to the defaults.'
+        : 'Preferences reset to the defaults. Account preferences are not ready to save.');
   }
 
   function navigateTo(page) {
@@ -225,11 +325,18 @@ export default function App() {
     setAuthError('');
     setAccountNotice('');
     setActivePage('dashboard');
+    void loadProfileForUser(authenticatedUser);
   }
 
   function handleRegistrationComplete() {
+    ++profileLoadSequenceRef.current;
+    ++profileSaveSequenceRef.current;
+    activeUserIdRef.current = null;
     setUser(null);
     setAuthStatus('anonymous');
+    setProfileStatus('guest');
+    setPreferences(loadPreferences());
+    setSaveMessage('Your preferences are saved on this device.');
     setAccountNotice('Your account was created, but automatic sign-in did not complete. Please sign in.');
     setActivePage('dashboard');
   }
@@ -240,8 +347,14 @@ export default function App() {
 
     try {
       await logoutUser();
+      ++profileLoadSequenceRef.current;
+      ++profileSaveSequenceRef.current;
+      activeUserIdRef.current = null;
       setUser(null);
       setAuthStatus('anonymous');
+      setProfileStatus('guest');
+      setPreferences(loadPreferences());
+      setSaveMessage('You have signed out. Your device preferences are active.');
       setAccountNotice('You have signed out.');
       setActivePage('dashboard');
     } catch (error) {
@@ -363,6 +476,7 @@ export default function App() {
               onChange={updatePreference}
               onReset={resetPreferences}
               saveMessage={saveMessage}
+              isSignedIn={authStatus === 'authenticated'}
             />
           )}
           {(activePage === 'login' || activePage === 'register') && (
