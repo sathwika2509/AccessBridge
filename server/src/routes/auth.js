@@ -4,6 +4,7 @@ import { assertDatabaseConfig, pool } from '../db.js';
 
 const router = Router();
 const BCRYPT_SALT_ROUNDS = 12;
+const SESSION_COOKIE_NAME = 'connect.sid';
 
 function normalizeEmail(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -48,6 +49,79 @@ function destroySession(request) {
     });
   });
 }
+
+function getSessionCookieOptions(request) {
+  const { path, httpOnly, secure, sameSite } = request.session.cookie;
+  return { path, httpOnly, secure, sameSite };
+}
+
+router.get('/me', async (request, response) => {
+  const userId = request.session?.userId;
+
+  if (!Number.isSafeInteger(userId) || userId < 1) {
+    return response.status(401).json({
+      error: 'Authentication required.',
+    });
+  }
+
+  const cookieOptions = getSessionCookieOptions(request);
+
+  try {
+    assertDatabaseConfig();
+    const result = await pool.query(
+      `SELECT id, email, created_at
+       FROM users
+       WHERE id = $1`,
+      [userId],
+    );
+    const user = result.rows[0];
+
+    if (!user) {
+      try {
+        await destroySession(request);
+      } catch (error) {
+        console.error('Stale authentication session cleanup failed:', error.message);
+      }
+
+      response.clearCookie(SESSION_COOKIE_NAME, cookieOptions);
+      return response.status(401).json({
+        error: 'Authentication required.',
+      });
+    }
+
+    return response.status(200).json({
+      user: {
+        id: user.id,
+        email: user.email,
+        createdAt: user.created_at,
+      },
+    });
+  } catch (error) {
+    console.error('Authentication status check failed:', error.message);
+    return response.status(500).json({
+      error: 'Unable to check authentication status.',
+    });
+  }
+});
+
+router.post('/logout', async (request, response) => {
+  const cookieOptions = getSessionCookieOptions(request);
+
+  try {
+    await destroySession(request);
+  } catch (error) {
+    response.clearCookie(SESSION_COOKIE_NAME, cookieOptions);
+    console.error('User logout failed:', error.message);
+    return response.status(500).json({
+      error: 'Unable to log out.',
+    });
+  }
+
+  response.clearCookie(SESSION_COOKIE_NAME, cookieOptions);
+  return response.status(200).json({
+    message: 'Logged out successfully.',
+  });
+});
 
 router.post('/login', async (request, response) => {
   const email = normalizeEmail(request.body?.email);
