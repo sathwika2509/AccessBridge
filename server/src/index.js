@@ -1,3 +1,4 @@
+
 import 'dotenv/config';
 import express from 'express';
 import session from 'express-session';
@@ -17,6 +18,7 @@ if (!sessionSecret) {
 const PgSessionStore = connectPgSimple(session);
 
 app.use(express.json());
+
 app.use(session({
   store: new PgSessionStore({
     pool,
@@ -34,9 +36,13 @@ app.use(session({
   },
 }));
 
+// Learning materials routes
 app.use('/api/learning-materials', learningMaterialsRouter);
+
+// Authentication routes
 app.use('/api/auth', authRouter);
 
+// General health check
 app.get('/api/health', (request, response) => {
   response.json({
     status: 'ok',
@@ -44,9 +50,11 @@ app.get('/api/health', (request, response) => {
   });
 });
 
+// Database health check
 app.get('/api/health/db', async (request, response) => {
   try {
     const result = await pool.query('SELECT NOW() AS database_time');
+
     response.json({
       status: 'ok',
       message: 'PostgreSQL connection is working',
@@ -54,6 +62,7 @@ app.get('/api/health/db', async (request, response) => {
     });
   } catch (error) {
     console.error('Database health check failed:', error.message);
+
     response.status(503).json({
       status: 'error',
       message: 'PostgreSQL is unavailable. Check the database service and server environment settings.',
@@ -61,6 +70,7 @@ app.get('/api/health/db', async (request, response) => {
   }
 });
 
+// Global error handler
 app.use((error, request, response, next) => {
   if (response.headersSent) {
     return next(error);
@@ -73,11 +83,13 @@ app.use((error, request, response, next) => {
   }
 
   console.error('Unhandled API error:', error.message);
+
   return response.status(500).json({
     error: 'An unexpected server error occurred.',
   });
 });
 
+// Start server
 app.listen(port, () => {
   console.log(`AccessBridge API listening at http://localhost:${port}`);
 });
