@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { getHealth } from './api.js';
+import { getCurrentUser, getHealth, logoutUser } from './api.js';
+import AuthPage from './AuthPage.jsx';
 import LearningWorkspace from './LearningWorkspace.jsx';
 import SettingsPanel from './SettingsPanel.jsx';
 
@@ -134,6 +135,13 @@ export default function App() {
   const [saveMessage, setSaveMessage] = useState('');
   const [backendStatus, setBackendStatus] = useState('Checking the project API…');
   const [isConnected, setIsConnected] = useState(false);
+  const [user, setUser] = useState(null);
+  const [authStatus, setAuthStatus] = useState('checking');
+  const [authError, setAuthError] = useState('');
+  const [accountNotice, setAccountNotice] = useState('');
+  const [logoutError, setLogoutError] = useState('');
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [sessionCheckAttempt, setSessionCheckAttempt] = useState(0);
   const previousPage = useRef(activePage);
 
   useEffect(() => {
@@ -150,6 +158,29 @@ export default function App() {
       setSaveMessage('Preferences are active for this visit but could not be saved in this browser.');
     }
   }, [preferences]);
+
+  useEffect(() => {
+    let isMounted = true;
+    getCurrentUser()
+      .then((result) => {
+        if (!isMounted) return;
+        setUser(result.user);
+        setAuthStatus('authenticated');
+        setAuthError('');
+      })
+      .catch((error) => {
+        if (!isMounted) return;
+        setUser(null);
+        if (error.status === 401) {
+          setAuthStatus('anonymous');
+          setAuthError('');
+        } else {
+          setAuthStatus('error');
+          setAuthError('Could not check your sign-in status. Try again.');
+        }
+      });
+    return () => { isMounted = false; };
+  }, [sessionCheckAttempt]);
 
   useEffect(() => {
     let isMounted = true;
@@ -188,7 +219,45 @@ export default function App() {
     setActivePage(page);
   }
 
-  const pageTitle = NAV_ITEMS.find((item) => item.id === activePage)?.label ?? 'Dashboard';
+  function handleAuthenticated(authenticatedUser) {
+    setUser(authenticatedUser);
+    setAuthStatus('authenticated');
+    setAuthError('');
+    setAccountNotice('');
+    setActivePage('dashboard');
+  }
+
+  function handleRegistrationComplete() {
+    setUser(null);
+    setAuthStatus('anonymous');
+    setAccountNotice('Your account was created, but automatic sign-in did not complete. Please sign in.');
+    setActivePage('dashboard');
+  }
+
+  async function handleLogout() {
+    setIsLoggingOut(true);
+    setLogoutError('');
+
+    try {
+      await logoutUser();
+      setUser(null);
+      setAuthStatus('anonymous');
+      setAccountNotice('You have signed out.');
+      setActivePage('dashboard');
+    } catch (error) {
+      setLogoutError(error.status
+        ? error.message
+        : 'Unable to reach the server. Please try again.');
+    } finally {
+      setIsLoggingOut(false);
+    }
+  }
+
+  const pageTitle = activePage === 'login'
+    ? 'Sign in'
+    : activePage === 'register'
+      ? 'Create account'
+      : NAV_ITEMS.find((item) => item.id === activePage)?.label ?? 'Dashboard';
 
   return (
     <div className="app-shell">
@@ -235,9 +304,50 @@ export default function App() {
       <div className="main-column">
         <header className="topbar">
           <div className="breadcrumb"><span>AccessBridge</span><span aria-hidden="true">/</span><span aria-current="page">{pageTitle}</span></div>
-          <div className="topbar-right"><span className="topbar-message">A little more comfortable, every day</span><span className="guest-badge">Guest mode</span></div>
+          <div className="topbar-right">
+            <span className="topbar-message">A little more comfortable, every day</span>
+            {authStatus === 'checking' ? (
+              <span className="auth-mini-status" role="status">Checking sign-in…</span>
+            ) : authStatus === 'authenticated' ? (
+              <>
+                <span className="account-email" title={user.email}>{user.email}</span>
+                <button className="button button-secondary account-action" type="button" onClick={handleLogout} disabled={isLoggingOut}>
+                  {isLoggingOut ? 'Signing out…' : 'Sign out'}
+                </button>
+                {logoutError && <span className="auth-mini-error" role="alert">{logoutError}</span>}
+              </>
+            ) : (
+              <>
+                {authStatus === 'error' && (
+                  <>
+                    <span className="auth-mini-error" role="status">{authError}</span>
+                    <button
+                      className="text-button account-retry"
+                      type="button"
+                      onClick={() => {
+                        setAuthStatus('checking');
+                        setAuthError('');
+                        setSessionCheckAttempt((attempt) => attempt + 1);
+                      }}
+                    >
+                      Retry
+                    </button>
+                  </>
+                )}
+                <button className="button button-secondary account-action" type="button" onClick={() => navigateTo('login')}>
+                  Sign in
+                </button>
+                <button className="button button-primary account-action" type="button" onClick={() => navigateTo('register')}>
+                  Create account
+                </button>
+              </>
+            )}
+          </div>
         </header>
         <main id="main-content" className="main-content" tabIndex="-1">
+          {activePage === 'dashboard' && accountNotice && (
+            <p className="auth-notice" role="status" aria-live="polite">{accountNotice}</p>
+          )}
           {activePage === 'dashboard' && (
             <Dashboard
               preferences={preferences}
@@ -253,6 +363,15 @@ export default function App() {
               onChange={updatePreference}
               onReset={resetPreferences}
               saveMessage={saveMessage}
+            />
+          )}
+          {(activePage === 'login' || activePage === 'register') && (
+            <AuthPage
+              key={activePage}
+              mode={activePage}
+              onAuthenticated={handleAuthenticated}
+              onRegistrationComplete={handleRegistrationComplete}
+              onModeChange={navigateTo}
             />
           )}
         </main>
