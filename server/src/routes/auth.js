@@ -13,6 +13,109 @@ function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 320;
 }
 
+function regenerateSession(request) {
+  return new Promise((resolve, reject) => {
+    request.session.regenerate((error) => {
+      if (error) {
+        return reject(error);
+      }
+
+      return resolve();
+    });
+  });
+}
+
+function saveSession(request) {
+  return new Promise((resolve, reject) => {
+    request.session.save((error) => {
+      if (error) {
+        return reject(error);
+      }
+
+      return resolve();
+    });
+  });
+}
+
+function destroySession(request) {
+  return new Promise((resolve, reject) => {
+    request.session.destroy((error) => {
+      if (error) {
+        return reject(error);
+      }
+
+      return resolve();
+    });
+  });
+}
+
+router.post('/login', async (request, response) => {
+  const email = normalizeEmail(request.body?.email);
+  const password = request.body?.password;
+
+  if (!isValidEmail(email)) {
+    return response.status(400).json({
+      error: 'A valid email address is required.',
+    });
+  }
+
+  if (
+    typeof password !== 'string'
+    || password.length < 8
+    || password.length > 72
+  ) {
+    return response.status(400).json({
+      error: 'Password must be between 8 and 72 characters.',
+    });
+  }
+
+  let sessionSetupAttempted = false;
+
+  try {
+    assertDatabaseConfig();
+    const result = await pool.query(
+      `SELECT id, email, password_hash, created_at
+       FROM users
+       WHERE email = $1`,
+      [email],
+    );
+    const user = result.rows[0];
+
+    if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+      return response.status(401).json({
+        error: 'Invalid email or password.',
+      });
+    }
+
+    sessionSetupAttempted = true;
+    await regenerateSession(request);
+    request.session.userId = user.id;
+    await saveSession(request);
+
+    return response.status(200).json({
+      message: 'Login successful.',
+      user: {
+        id: user.id,
+        email: user.email,
+        createdAt: user.created_at,
+      },
+    });
+  } catch (error) {
+    if (sessionSetupAttempted && request.session) {
+      try {
+        await destroySession(request);
+      } catch (sessionError) {
+        console.error('Login session cleanup failed:', sessionError.message);
+      }
+    }
+
+    console.error('User login failed:', error.message);
+    return response.status(500).json({
+      error: 'Unable to log in.',
+    });
+  }
+});
+
 router.post('/register', async (request, response) => {
   const email = normalizeEmail(request.body?.email);
   const password = request.body?.password;
