@@ -2,17 +2,40 @@ import 'dotenv/config';
 import { readFile } from 'node:fs/promises';
 import { assertDatabaseConfig, pool } from '../db.js';
 
-const migrationPath = new URL('../../../database/migrations/001_create_learning_tables.sql', import.meta.url);
+const migrationPaths = [
+  new URL('../../../database/migrations/001_create_learning_tables.sql', import.meta.url),
+  new URL('../../../database/migrations/002_create_authentication_tables.sql', import.meta.url),
+];
 
-async function runMigration() {
+async function runMigrations() {
   assertDatabaseConfig();
-  const sql = await readFile(migrationPath, 'utf8');
-  await pool.query(sql);
-  console.log('Database migration completed successfully.');
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    for (const migrationPath of migrationPaths) {
+      const sql = await readFile(migrationPath, 'utf8');
+      await client.query(sql);
+    }
+
+    await client.query('COMMIT');
+    console.log('Database migrations 001 and 002 completed successfully.');
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackError) {
+      console.error('Database migration rollback failed:', rollbackError.message);
+    }
+
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 try {
-  await runMigration();
+  await runMigrations();
 } catch (error) {
   console.error('Database migration failed:', error.message);
   process.exitCode = 1;

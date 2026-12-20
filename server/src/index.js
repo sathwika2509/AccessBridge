@@ -4,6 +4,7 @@ import session from 'express-session';
 import connectPgSimple from 'connect-pg-simple';
 import { pool } from './db.js';
 import learningMaterialsRouter from './routes/learningMaterials.js';
+import authRouter from './routes/auth.js';
 
 const app = express();
 const port = process.env.PORT || 3000;
@@ -34,6 +35,7 @@ app.use(session({
 }));
 
 app.use('/api/learning-materials', learningMaterialsRouter);
+app.use('/api/auth', authRouter);
 
 app.get('/api/health', (request, response) => {
   response.json({
@@ -57,6 +59,23 @@ app.get('/api/health/db', async (request, response) => {
       message: 'PostgreSQL is unavailable. Check the database service and server environment settings.',
     });
   }
+});
+
+app.use((error, request, response, next) => {
+  if (response.headersSent) {
+    return next(error);
+  }
+
+  if (error instanceof SyntaxError && 'body' in error) {
+    return response.status(400).json({
+      error: 'Request body must contain valid JSON.',
+    });
+  }
+
+  console.error('Unhandled API error:', error.message);
+  return response.status(500).json({
+    error: 'An unexpected server error occurred.',
+  });
 });
 
 app.listen(port, () => {
