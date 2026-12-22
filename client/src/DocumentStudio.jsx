@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { uploadDocument } from './api.js';
 
 const SPEECH_RATES = [0.75, 1, 1.25, 1.5, 2];
@@ -145,9 +145,19 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
   const [speechPosition, setSpeechPosition] = useState(null);
   const [currentSentenceIndex, setCurrentSentenceIndex] = useState(0);
   const fileInputRef = useRef(null);
+  const selectDocumentButtonRef = useRef(null);
+  const playButtonRef = useRef(null);
+  const pauseButtonRef = useRef(null);
+  const resumeButtonRef = useRef(null);
+  const stopButtonRef = useRef(null);
+  const previousSentenceButtonRef = useRef(null);
+  const nextSentenceButtonRef = useRef(null);
   const currentSentenceRef = useRef(null);
   const utteranceRef = useRef(null);
   const uploadRequestRef = useRef(0);
+  const focusSelectDocumentAfterRemoveRef = useRef(false);
+  const pendingSpeechFocusTransitionRef = useRef(null);
+  const pendingSentenceFocusTransitionRef = useRef(null);
   const boundaryTimeoutRef = useRef(null);
   const speechPausedRef = useRef(false);
   const speechStartSentenceIndexRef = useRef(0);
@@ -161,6 +171,40 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
   const pauseResumeSupported = supported
     && typeof synthesis.pause === 'function'
     && typeof synthesis.resume === 'function';
+
+  function updateSpeechStatus(nextStatus, sourceRefs, targetRef) {
+    const activeElement = document.activeElement;
+    const activeSource = sourceRefs.find((buttonRef) => buttonRef.current === activeElement);
+    if (activeSource) {
+      pendingSpeechFocusTransitionRef.current = { from: activeElement, to: targetRef };
+    }
+    setSpeechStatus(nextStatus);
+  }
+
+  function updateCurrentSentenceIndex(sentenceIndex) {
+    const activeElement = document.activeElement;
+    if (activeElement === previousSentenceButtonRef.current && sentenceIndex <= 0) {
+      pendingSentenceFocusTransitionRef.current = {
+        from: activeElement,
+        to: nextSentenceButtonRef,
+      };
+    } else if (activeElement === nextSentenceButtonRef.current && sentenceIndex >= sentences.length - 1) {
+      pendingSentenceFocusTransitionRef.current = {
+        from: activeElement,
+        to: previousSentenceButtonRef,
+      };
+    }
+    setCurrentSentenceIndex(sentenceIndex);
+  }
+
+  useLayoutEffect(() => {
+    const transition = pendingSpeechFocusTransitionRef.current;
+    if (!transition) return;
+    pendingSpeechFocusTransitionRef.current = null;
+    if (document.activeElement === transition.from || document.activeElement === document.body) {
+      transition.to.current?.focus();
+    }
+  }, [speechStatus]);
 
   function updateSpeechMessage(text, isError = false) {
     setSpeechMessage(text);
@@ -197,6 +241,21 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
     setSpeechPosition(null);
   }, [readAloudEnabled, supported]);
 
+  useEffect(() => {
+    if (!focusSelectDocumentAfterRemoveRef.current) return;
+    focusSelectDocumentAfterRemoveRef.current = false;
+    selectDocumentButtonRef.current?.focus();
+  }, [selectedFile, documentResult, status]);
+
+  useLayoutEffect(() => {
+    const transition = pendingSentenceFocusTransitionRef.current;
+    if (!transition) return;
+    pendingSentenceFocusTransitionRef.current = null;
+    if (document.activeElement === transition.from || document.activeElement === document.body) {
+      transition.to.current?.focus();
+    }
+  }, [currentSentenceIndex]);
+
   function selectFile(file) {
     if (!file || status === 'uploading') return;
 
@@ -221,7 +280,7 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
 
     setSelectedFile(file);
     setDocumentResult(null);
-    setCurrentSentenceIndex(0);
+    updateCurrentSentenceIndex(0);
     speechStartSentenceIndexRef.current = 0;
     setProgress(0);
     setStatus('selected');
@@ -229,6 +288,7 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
   }
 
   async function handleUpload() {
+    if (status === 'uploading') return;
     if (!selectedFile) {
       setStatus('error');
       setMessage('Choose a PDF or TXT document first.');
@@ -247,7 +307,7 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
       });
       if (uploadRequestRef.current !== requestId) return;
       setDocumentResult(result.document);
-      setCurrentSentenceIndex(0);
+      updateCurrentSentenceIndex(0);
       speechStartSentenceIndexRef.current = 0;
       setStatus('ready');
       setProgress(100);
@@ -263,6 +323,7 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
   }
 
   function removeDocument() {
+    focusSelectDocumentAfterRemoveRef.current = true;
     uploadRequestRef.current += 1;
     const speechStopped = stopReadAloud();
     setSelectedFile(null);
@@ -329,7 +390,7 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
 
     utterance.onstart = () => {
       if (utteranceRef.current !== utterance) return;
-      setSpeechStatus('speaking');
+      updateSpeechStatus('speaking', [playButtonRef], pauseButtonRef);
       if (!speechBoundaryRef.current.received) monitorSpeechBoundaryEvents(utterance);
     };
     utterance.onboundary = (event) => {
@@ -345,7 +406,7 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
         boundary.invalid = true;
         window.clearTimeout(boundaryTimeoutRef.current);
         boundaryTimeoutRef.current = null;
-        setCurrentSentenceIndex(speechStartSentenceIndexRef.current);
+        updateCurrentSentenceIndex(speechStartSentenceIndexRef.current);
         setSpeechProgressState('unavailable');
         return;
       }
@@ -358,7 +419,7 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
       boundaryTimeoutRef.current = null;
       setSpeechPosition(absoluteCharIndex);
       setSpeechProgress(Math.floor((absoluteCharIndex / documentResult.extractedText.length) * 100));
-      setCurrentSentenceIndex(findSentenceIndex(sentences, absoluteCharIndex));
+      updateCurrentSentenceIndex(findSentenceIndex(sentences, absoluteCharIndex));
       setSpeechProgressState('available');
     };
     utterance.onend = () => {
@@ -372,16 +433,16 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
       if (speechBoundaryRef.current.received
         && !speechBoundaryRef.current.unavailable
         && sentences.length > 0) {
-        setCurrentSentenceIndex(sentences.length - 1);
+        updateCurrentSentenceIndex(sentences.length - 1);
       } else {
-        setCurrentSentenceIndex(speechStartSentenceIndexRef.current);
+        updateCurrentSentenceIndex(speechStartSentenceIndexRef.current);
       }
       setSpeechProgressState(
         speechBoundaryRef.current.received && !speechBoundaryRef.current.unavailable
           ? 'complete'
           : 'complete-without-boundaries'
       );
-      setSpeechStatus('finished');
+      updateSpeechStatus('finished', [pauseButtonRef, stopButtonRef], playButtonRef);
     };
     utterance.onerror = () => {
       if (utteranceRef.current !== utterance) return;
@@ -389,9 +450,9 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
       window.clearTimeout(boundaryTimeoutRef.current);
       boundaryTimeoutRef.current = null;
       speechPausedRef.current = false;
-      setSpeechStatus('stopped');
+      updateSpeechStatus('stopped', [pauseButtonRef, resumeButtonRef, stopButtonRef], playButtonRef);
       if (!speechBoundaryRef.current.received || speechBoundaryRef.current.unavailable) {
-        setCurrentSentenceIndex(speechStartSentenceIndexRef.current);
+        updateCurrentSentenceIndex(speechStartSentenceIndexRef.current);
       }
       setSpeechProgressState(
         speechBoundaryRef.current.received && !speechBoundaryRef.current.unavailable
@@ -426,7 +487,7 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
         ? 'Read aloud stopped. Press Play to read from the selected sentence.'
         : '');
     }
-    setCurrentSentenceIndex(sentenceIndex);
+    updateCurrentSentenceIndex(sentenceIndex);
   }
 
   function pauseReadAloud() {
@@ -436,7 +497,7 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
         speechPausedRef.current = true;
         window.clearTimeout(boundaryTimeoutRef.current);
         boundaryTimeoutRef.current = null;
-        setSpeechStatus('paused');
+        updateSpeechStatus('paused', [pauseButtonRef], resumeButtonRef);
         updateSpeechMessage('');
       } catch {
         updateSpeechMessage('The browser could not pause reading aloud. You can try again or stop reading.', true);
@@ -453,7 +514,7 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
           const utterance = utteranceRef.current;
           if (utterance) monitorSpeechBoundaryEvents(utterance);
         }
-        setSpeechStatus('speaking');
+        updateSpeechStatus('speaking', [playButtonRef, resumeButtonRef], pauseButtonRef);
         updateSpeechMessage('');
       } catch {
         updateSpeechMessage('The browser could not resume reading aloud. You can try again or stop reading.', true);
@@ -465,7 +526,7 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
     const previousSpeechStatus = speechStatus;
     if ((speechStatus === 'speaking' || speechStatus === 'paused')
       && (!speechBoundaryRef.current.received || speechBoundaryRef.current.unavailable)) {
-      setCurrentSentenceIndex(speechStartSentenceIndexRef.current);
+      updateCurrentSentenceIndex(speechStartSentenceIndexRef.current);
     }
     utteranceRef.current = null;
     window.clearTimeout(boundaryTimeoutRef.current);
@@ -481,7 +542,11 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
         updateSpeechMessage(SPEECH_STOP_ERROR_MESSAGE, true);
       }
     }
-    setSpeechStatus(speechStopped ? 'stopped' : previousSpeechStatus);
+    updateSpeechStatus(
+      speechStopped ? 'stopped' : previousSpeechStatus,
+      [pauseButtonRef, resumeButtonRef, stopButtonRef],
+      playButtonRef
+    );
     setSpeechProgress(0);
     setSpeechProgressState(speechStopped ? 'idle' : 'unavailable');
     setSpeechPosition(null);
@@ -608,13 +673,14 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
             <span className="studio-upload-icon" aria-hidden="true">Aa</span>
             <strong>Choose a document</strong>
             <p id="studio-upload-instructions">PDF or TXT, up to 10 MB</p>
-            <button className="button button-primary" type="button" onClick={() => fileInputRef.current?.click()} disabled={status === 'uploading'}>
+            <button ref={selectDocumentButtonRef} className="button button-primary" type="button" onClick={() => fileInputRef.current?.click()} disabled={status === 'uploading'}>
               Select document
             </button>
             <input
               ref={fileInputRef}
               className="sr-only"
               type="file"
+              tabIndex={-1}
               accept=".pdf,.txt,application/pdf,text/plain"
               aria-label="Choose a PDF or TXT document"
               aria-describedby="studio-upload-instructions"
@@ -647,7 +713,7 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
                 </div>
               </dl>
               <div className="selected-document-actions">
-                <button className="button button-primary" type="button" onClick={handleUpload} disabled={status === 'uploading'}>
+                <button className="button button-primary" type="button" onClick={handleUpload} aria-disabled={status === 'uploading'}>
                   {status === 'uploading' ? 'Processing…' : 'Upload and extract'}
                 </button>
                 <button className="button button-secondary" type="button" onClick={removeDocument}>
@@ -677,6 +743,7 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
             {documentResult && readAloudEnabled && (
               <div className="document-read-controls">
                 <button
+                  ref={playButtonRef}
                   className="button button-primary"
                   type="button"
                   onClick={startReadAloud}
@@ -685,15 +752,15 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
                 >
                   Play
                 </button>
-                <button className="button button-secondary" type="button" onClick={() => {
+                <button ref={pauseButtonRef} className="button button-secondary" type="button" onClick={() => {
                   pauseReadAloud();
                 }} disabled={!pauseResumeSupported || speechStatus !== 'speaking'}>
                   Pause
                 </button>
-                <button className="button button-secondary" type="button" onClick={resumeReadAloud} disabled={!pauseResumeSupported || speechStatus !== 'paused'}>
+                <button ref={resumeButtonRef} className="button button-secondary" type="button" onClick={resumeReadAloud} disabled={!pauseResumeSupported || speechStatus !== 'paused'}>
                   Resume
                 </button>
-                <button className="button button-secondary" type="button" onClick={stopReadAloud} disabled={speechStatus !== 'speaking' && speechStatus !== 'paused'}>
+                <button ref={stopButtonRef} className="button button-secondary" type="button" onClick={stopReadAloud} disabled={speechStatus !== 'speaking' && speechStatus !== 'paused'}>
                   Stop
                 </button>
                 <label className="document-speed-control">
@@ -714,6 +781,7 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
           {documentResult && sentences.length > 0 && (
             <div className="studio-sentence-navigation" role="group" aria-label="Sentence navigation">
               <button
+                ref={previousSentenceButtonRef}
                 className="button button-secondary"
                 type="button"
                 onClick={() => navigateToSentence(currentSentenceIndex - 1)}
@@ -725,6 +793,7 @@ export default function DocumentStudio({ readingPreferences = {}, readAloudEnabl
                 Sentence {currentSentenceIndex + 1} of {sentences.length}
               </p>
               <button
+                ref={nextSentenceButtonRef}
                 className="button button-secondary"
                 type="button"
                 onClick={() => navigateToSentence(currentSentenceIndex + 1)}

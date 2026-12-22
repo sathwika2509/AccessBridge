@@ -12,6 +12,7 @@ export default function AuthPage({ mode, onAuthenticated, onRegistrationComplete
 
   async function handleSubmit(event) {
     event.preventDefault();
+    if (isSubmitting) return;
     setErrorMessage('');
     setStatusMessage('');
 
@@ -71,7 +72,7 @@ export default function AuthPage({ mode, onAuthenticated, onRegistrationComplete
               onChange={(event) => setEmail(event.target.value)}
               maxLength={320}
               required
-              disabled={isSubmitting}
+              readOnly={isSubmitting}
             />
           </div>
 
@@ -87,7 +88,7 @@ export default function AuthPage({ mode, onAuthenticated, onRegistrationComplete
               minLength={8}
               maxLength={72}
               required
-              disabled={isSubmitting}
+              readOnly={isSubmitting}
             />
           </div>
 
@@ -104,7 +105,7 @@ export default function AuthPage({ mode, onAuthenticated, onRegistrationComplete
                 minLength={8}
                 maxLength={72}
                 required
-                disabled={isSubmitting}
+                readOnly={isSubmitting}
                 aria-invalid={Boolean(errorMessage && password !== confirmPassword)}
                 aria-describedby={errorMessage && password !== confirmPassword ? 'auth-error' : undefined}
               />
@@ -114,7 +115,7 @@ export default function AuthPage({ mode, onAuthenticated, onRegistrationComplete
           {errorMessage && <p className="auth-error" id="auth-error" role="alert">{errorMessage}</p>}
           {statusMessage && <p className="auth-status" role="status" aria-live="polite">{statusMessage}</p>}
 
-          <button className="button button-primary auth-submit" type="submit" disabled={isSubmitting}>
+          <button className="button button-primary auth-submit" type="submit" aria-disabled={isSubmitting}>
             {isSubmitting
               ? (isRegistration ? 'Creating account…' : 'Signing in…')
               : (isRegistration ? 'Create account' : 'Sign in')}
@@ -126,8 +127,10 @@ export default function AuthPage({ mode, onAuthenticated, onRegistrationComplete
           <button
             className="text-button"
             type="button"
-            onClick={() => onModeChange(isRegistration ? 'login' : 'register')}
-            disabled={isSubmitting}
+            onClick={() => {
+              if (!isSubmitting) onModeChange(isRegistration ? 'login' : 'register');
+            }}
+            aria-disabled={isSubmitting}
           >
             {isRegistration ? 'Sign in' : 'Create an account'}
           </button>

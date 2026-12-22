@@ -36,6 +36,29 @@ function SpeechControls({ segments, speechRate, onHighlight }) {
     && 'speechSynthesis' in window
     && 'SpeechSynthesisUtterance' in window;
   const utteranceRef = useRef(null);
+  const playButtonRef = useRef(null);
+  const pauseButtonRef = useRef(null);
+  const resumeButtonRef = useRef(null);
+  const stopButtonRef = useRef(null);
+  const pendingFocusTransitionRef = useRef(null);
+
+  function updateSpeechStatus(nextStatus, sourceRefs, targetRef) {
+    const activeElement = document.activeElement;
+    const activeSource = sourceRefs.find((buttonRef) => buttonRef.current === activeElement);
+    if (activeSource) {
+      pendingFocusTransitionRef.current = { from: activeElement, to: targetRef };
+    }
+    setSpeechStatus(nextStatus);
+  }
+
+  useEffect(() => {
+    const transition = pendingFocusTransitionRef.current;
+    if (!transition) return;
+    pendingFocusTransitionRef.current = null;
+    if (document.activeElement === transition.from || document.activeElement === document.body) {
+      transition.to.current?.focus();
+    }
+  }, [speechStatus]);
 
   useEffect(() => () => {
     utteranceRef.current = null;
@@ -57,20 +80,20 @@ function SpeechControls({ segments, speechRate, onHighlight }) {
     utteranceRef.current = utterance;
     utterance.onstart = () => {
       if (utteranceRef.current !== utterance) return;
-      setSpeechStatus('speaking');
+      updateSpeechStatus('speaking', [playButtonRef], pauseButtonRef);
       setSpeechMessage('Reading the lesson aloud.');
     };
     utterance.onend = () => {
       if (utteranceRef.current !== utterance) return;
       utteranceRef.current = null;
-      setSpeechStatus('stopped');
+      updateSpeechStatus('stopped', [pauseButtonRef, stopButtonRef], playButtonRef);
       onHighlight(null);
       setSpeechMessage('Finished reading the lesson.');
     };
     utterance.onerror = () => {
       if (utteranceRef.current !== utterance) return;
       utteranceRef.current = null;
-      setSpeechStatus('stopped');
+      updateSpeechStatus('stopped', [pauseButtonRef, stopButtonRef, resumeButtonRef], playButtonRef);
       onHighlight(null);
       setSpeechMessage('The browser could not read this lesson aloud. You can still use the text and transcript.');
     };
@@ -95,7 +118,7 @@ function SpeechControls({ segments, speechRate, onHighlight }) {
   function pauseReading() {
     if (supported && speechStatus === 'speaking') {
       window.speechSynthesis.pause();
-      setSpeechStatus('paused');
+      updateSpeechStatus('paused', [pauseButtonRef], resumeButtonRef);
       setSpeechMessage('Read aloud paused.');
     }
   }
@@ -103,7 +126,7 @@ function SpeechControls({ segments, speechRate, onHighlight }) {
   function resumeReading() {
     if (supported && speechStatus === 'paused') {
       window.speechSynthesis.resume();
-      setSpeechStatus('speaking');
+      updateSpeechStatus('speaking', [resumeButtonRef, playButtonRef], pauseButtonRef);
       setSpeechMessage('Reading the lesson aloud.');
     }
   }
@@ -111,23 +134,23 @@ function SpeechControls({ segments, speechRate, onHighlight }) {
   function stopReading() {
     utteranceRef.current = null;
     if (supported) window.speechSynthesis.cancel();
-    setSpeechStatus('stopped');
+    updateSpeechStatus('stopped', [stopButtonRef], playButtonRef);
     onHighlight(null);
     setSpeechMessage('Read aloud stopped.');
   }
 
   return (
     <div className="speech-controls">
-      <button className="button button-primary" type="button" onClick={startReading} disabled={speechStatus !== 'stopped'}>
+      <button ref={playButtonRef} className="button button-primary" type="button" onClick={startReading} disabled={speechStatus !== 'stopped'}>
         <span aria-hidden="true">▶</span> Play
       </button>
-      <button className="button button-secondary" type="button" onClick={pauseReading} disabled={speechStatus !== 'speaking'}>
+      <button ref={pauseButtonRef} className="button button-secondary" type="button" onClick={pauseReading} disabled={speechStatus !== 'speaking'}>
         <span aria-hidden="true">Ⅱ</span> Pause
       </button>
-      <button className="button button-secondary" type="button" onClick={resumeReading} disabled={speechStatus !== 'paused'}>
+      <button ref={resumeButtonRef} className="button button-secondary" type="button" onClick={resumeReading} disabled={speechStatus !== 'paused'}>
         <span aria-hidden="true">▶</span> Resume
       </button>
-      <button className="button button-secondary" type="button" onClick={stopReading} disabled={speechStatus === 'stopped'}>
+      <button ref={stopButtonRef} className="button button-secondary" type="button" onClick={stopReading} disabled={speechStatus === 'stopped'}>
         <span aria-hidden="true">■</span> Stop
       </button>
       <p className="speech-message" role="status" aria-live="polite">{speechMessage}</p>

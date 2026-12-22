@@ -149,7 +149,7 @@ function Dashboard({ preferences, isConnected, onNavigate, user, authStatus }) {
         <article className="panel continue-learning-card" aria-labelledby="continue-learning-heading">
           <div className="continue-card-heading">
             <p className="eyebrow">Continue learning</p>
-            <span className="continue-card-icon" aria-hidden="true">Aa</span>
+            <span className="continue-card-icon" aria-hidden="true"><NavIcon name="learning" /></span>
           </div>
 
           {learningLoading ? (
@@ -219,7 +219,7 @@ function Dashboard({ preferences, isConnected, onNavigate, user, authStatus }) {
 
           <div className="quick-action-grid">
             <button className="quick-action" type="button" onClick={() => onNavigate('learning')}>
-              <span className="quick-action-icon" aria-hidden="true">Aa</span>
+              <span className="quick-action-icon" aria-hidden="true"><NavIcon name="learning" /></span>
               <span>
                 <strong>Open learning</strong>
                 <small>Read lessons and complete exercises</small>
@@ -228,7 +228,7 @@ function Dashboard({ preferences, isConnected, onNavigate, user, authStatus }) {
             </button>
 
             <button className="quick-action" type="button" onClick={() => onNavigate('settings')}>
-              <span className="quick-action-icon" aria-hidden="true">Aa</span>
+              <span className="quick-action-icon" aria-hidden="true"><NavIcon name="settings" /></span>
               <span>
                 <strong>Accessibility settings</strong>
                 <small>Change how the interface works</small>
@@ -274,6 +274,7 @@ export default function App() {
   const [sessionCheckAttempt, setSessionCheckAttempt] = useState(0);
   const [profileStatus, setProfileStatus] = useState('checking');
   const previousPage = useRef(activePage);
+  const focusHeadingAfterAuthActionRef = useRef(false);
   const activeUserIdRef = useRef(null);
   const profileLoadSequenceRef = useRef(0);
   const profileSaveSequenceRef = useRef(0);
@@ -421,12 +422,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (previousPage.current === activePage) return;
+    const pageChanged = previousPage.current !== activePage;
+    if (!pageChanged && !focusHeadingAfterAuthActionRef.current) return;
     previousPage.current = activePage;
+    focusHeadingAfterAuthActionRef.current = false;
     document.querySelector('.main-content h1')?.focus();
+    if (!pageChanged) return;
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
-  }, [activePage]);
+  }, [activePage, authStatus]);
 
   function updatePreference(name, value) {
     setPreferences((current) => ({ ...current, [name]: value }));
@@ -472,11 +476,13 @@ export default function App() {
   }
 
   async function handleLogout() {
+    if (isLoggingOut) return;
     setIsLoggingOut(true);
     setLogoutError('');
 
     try {
       await logoutUser();
+      focusHeadingAfterAuthActionRef.current = true;
       ++profileLoadSequenceRef.current;
       ++profileSaveSequenceRef.current;
       activeUserIdRef.current = null;
@@ -554,7 +560,7 @@ export default function App() {
             ) : authStatus === 'authenticated' ? (
               <>
                 <span className="account-email" title={user.email}>{user.email}</span>
-                <button className="button button-secondary account-action" type="button" onClick={handleLogout} disabled={isLoggingOut}>
+                <button className="button button-secondary account-action" type="button" onClick={handleLogout} aria-disabled={isLoggingOut}>
                   {isLoggingOut ? 'Signing out…' : 'Sign out'}
                 </button>
                 {logoutError && <span className="auth-mini-error" role="alert">{logoutError}</span>}
@@ -568,6 +574,7 @@ export default function App() {
                       className="text-button account-retry"
                       type="button"
                       onClick={() => {
+                        focusHeadingAfterAuthActionRef.current = true;
                         setAuthStatus('checking');
                         setAuthError('');
                         setSessionCheckAttempt((attempt) => attempt + 1);
