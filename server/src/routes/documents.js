@@ -13,12 +13,11 @@ function requireAuthentication(request, response, next) {
 }
 
 router.post('/upload', requireAuthentication, requireDocumentUpload, async (request, response) => {
-  let result;
-
+  let status = 201;
+  let payload;
   try {
-    result = await processDocument(request.documentUpload);
-
-    return response.status(201).json({
+    const result = await processDocument(request.documentUpload);
+    payload = {
       status: 'ready',
       document: {
         filename: request.documentUpload.originalFilename,
@@ -28,21 +27,37 @@ router.post('/upload', requireAuthentication, requireDocumentUpload, async (requ
         pageCount: result.pageCount,
         extractedText: result.text,
         paragraphs: result.paragraphs,
-        parser: result.packageUsed ? 'pdf-package' : 'built-in-fallback',
+        parser: result.packageUsed ? 'pdf-package' : 'text',
       },
-    });
+    };
   } catch (error) {
     if (error.status === 422) {
-      return response.status(422).json({ error: error.message });
+      status = 422;
+      payload = { error: error.message };
+    } else {
+      console.error('Document upload processing failed:', error.message);
+      status = 500;
+      payload = { error: 'The document could not be processed. Please try another PDF or TXT file.' };
     }
-
-    console.error('Document upload processing failed:', error.message);
-    return response.status(500).json({
-      error: 'The document could not be processed. Please try another PDF or TXT file.',
-    });
-  } finally {
-    await deleteTemporaryDocument(request.documentUpload?.storedPath);
   }
+
+  try {
+    await deleteTemporaryDocument(request.documentUpload?.storedPath);
+  } catch (error) {
+    console.error('Could not remove a processed document upload:', error.message);
+  }
+
+  return response.status(status).json(payload);
+}, (error, request, response, next) => {
+  if (response.headersSent) return next(error);
+
+  const status = Number.isInteger(error.status) && error.status >= 400 && error.status < 500
+    ? error.status
+    : 500;
+  if (status === 500) console.error('Document upload failed:', error.message);
+  return response.status(status).json({
+    error: status === 500 ? 'The document upload could not be processed.' : error.message,
+  });
 });
 
 export default router;

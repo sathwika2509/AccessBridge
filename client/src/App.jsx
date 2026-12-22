@@ -601,7 +601,12 @@ export default function App() {
               authStatus={authStatus}
             />
           )}
-          {activePage === 'studio' && <DocumentStudio readingPreferences={preferences} />}
+          {activePage === 'studio' && (
+            <DocumentStudio
+              readingPreferences={preferences}
+              readAloudEnabled={preferences.readAloud}
+            />
+          )}
           {activePage === 'learning' && (
             <LearningWorkspace
               readAloudEnabled={preferences.readAloud}

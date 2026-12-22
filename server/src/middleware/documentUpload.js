@@ -1,165 +1,149 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink } from 'node:fs/promises';
+import multer from 'multer';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const middlewareDirectory = path.dirname(fileURLToPath(import.meta.url));
+const uploadDirectory = path.resolve(middlewareDirectory, '..', '..', 'uploads', 'documents');
 
-function parseMultipartFile(request) {
-  const contentType = request.headers['content-type'] || '';
-  const boundaryMatch = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/i);
+const storage = multer.diskStorage({
+  destination(request, file, callback) {
+    mkdir(uploadDirectory, { recursive: true })
+      .then(() => callback(null, uploadDirectory), callback);
+  },
+  filename(request, file, callback) {
+    callback(null, `${randomUUID()}${path.extname(file.originalname).toLowerCase()}`);
+  },
+});
 
-  if (!boundaryMatch) {
-    const error = new Error('The upload must use multipart/form-data.');
-    error.status = 400;
+const upload = multer({
+  storage,
+  limits: {
+    fileSize: MAX_FILE_SIZE,
+    files: 1,
+    fields: 0,
+    parts: 1,
+    headerPairs: 100,
+  },
+  fileFilter(request, file, callback) {
+    const extension = path.extname(file.originalname).toLowerCase();
+    const expectedMimeType = extension === '.pdf'
+      ? 'application/pdf'
+      : extension === '.txt'
+        ? 'text/plain'
+        : null;
+
+    if (!expectedMimeType) {
+      const error = new Error('Only PDF and TXT documents are supported.');
+      error.status = 415;
+      callback(error);
+      return;
+    }
+
+    if (file.fieldname !== 'document') {
+      const error = new Error('The document multipart field is required.');
+      error.status = 400;
+      callback(error);
+      return;
+    }
+
+    if (file.mimetype !== expectedMimeType) {
+      const error = new Error(`This file must use the ${expectedMimeType} MIME type.`);
+      error.status = 415;
+      callback(error);
+      return;
+    }
+
+    callback(null, true);
+  },
+}).single('document');
+
+function getUploadError(error) {
+  if (error.status) return error;
+
+  if (error instanceof multer.MulterError) {
+    const uploadError = new Error(error.code === 'LIMIT_FILE_SIZE'
+      ? 'The document exceeds the 10 MB upload limit.'
+      : 'The upload must contain exactly one document in the document field.');
+    uploadError.status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    return uploadError;
+  }
+
+  return error;
+}
+
+function validateFileContents(file, contents) {
+  if (contents.length === 0) {
+    const error = new Error('The uploaded document is empty.');
+    error.status = 422;
     throw error;
   }
 
-  const boundary = boundaryMatch[1] || boundaryMatch[2];
-  return { boundary };
+  if (file.extension === '.pdf' && contents.subarray(0, 5).toString('latin1') !== '%PDF-') {
+    const error = new Error('The file signature is not a valid PDF document.');
+    error.status = 422;
+    throw error;
+  }
+
+  if (file.extension === '.txt') {
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(contents);
+      if (text.includes('\0')) throw new TypeError('NUL characters are not valid document text.');
+    } catch {
+      const error = new Error('The TXT document is not valid UTF-8 text.');
+      error.status = 422;
+      throw error;
+    }
+  }
 }
 
 export function requireDocumentUpload(request, response, next) {
-  let size = 0;
-  let sizeExceeded = false;
-  const chunks = [];
-
-  request.on('data', (chunk) => {
-    size += chunk.length;
-    if (size > MAX_FILE_SIZE) {
-      sizeExceeded = true;
-    } else {
-      chunks.push(chunk);
-    }
-  });
-
-  request.on('error', (error) => {
-    if (response.headersSent) return;
-    error.status = error.status || 400;
-    next(error);
-  });
-
-  request.on('end', async () => {
-    try {
-      if (sizeExceeded) {
-        const error = new Error('The document exceeds the 10 MB upload limit.');
-        error.status = 413;
-        throw error;
-      }
-      const { boundary } = parseMultipartFile(request);
-      const body = Buffer.concat(chunks);
-      const boundaryBuffer = Buffer.from(`--${boundary}`);
-      const headerEnd = body.indexOf(Buffer.from('\r\n\r\n'));
-
-      if (headerEnd < 0) {
-        const error = new Error('The uploaded file data is missing.');
-        error.status = 400;
-        throw error;
-      }
-
-      const headerText = body.subarray(0, headerEnd).toString('utf8');
-      const fieldMatch = headerText.match(/name="([^"]+)"/i);
-      const filenameMatch = headerText.match(/filename="([^"]*)"/i);
-      const typeMatch = headerText.match(/Content-Type:\s*([^\r\n]+)/i);
-
-      if (!filenameMatch || (fieldMatch && fieldMatch[1] !== 'document')) {
-        const error = new Error('The document multipart field is required.');
-        error.status = 400;
-        throw error;
-      }
-
-      const originalFilename = filenameMatch[1];
-      const mimeType = typeMatch ? typeMatch[1].trim().toLowerCase() : '';
-      const extension = path.extname(originalFilename).toLowerCase();
-
-      if (extension !== '.pdf' && extension !== '.txt') {
-        const error = new Error('Only PDF and TXT documents are supported.');
-        error.status = 415;
-        throw error;
-      }
-
-      if (mimeType !== 'application/pdf' && mimeType !== 'text/plain') {
-        const error = new Error('The uploaded MIME type is not supported.');
-        error.status = 415;
-        throw error;
-      }
-
-      if (extension === '.pdf' && mimeType !== 'application/pdf') {
-        const error = new Error('PDF files must use the application/pdf MIME type.');
-        error.status = 415;
-        throw error;
-      }
-
-      if (extension === '.txt' && mimeType !== 'text/plain') {
-        const error = new Error('TXT files must use the text/plain MIME type.');
-        error.status = 415;
-        throw error;
-      }
-
-      const dataStart = headerEnd + 4;
-      const closingMarker = Buffer.concat([
-        Buffer.from('\r\n'),
-        boundaryBuffer,
-      ]);
-      const dataEnd = body.indexOf(closingMarker, dataStart);
-
-      if (dataEnd < dataStart) {
-        const error = new Error('The uploaded file is incomplete.');
-        error.status = 400;
-        throw error;
-      }
-
-      const fileBuffer = body.subarray(dataStart, dataEnd);
-      if (fileBuffer.length === 0) {
-        const error = new Error('The uploaded document is empty.');
-        error.status = 422;
-        throw error;
-      }
-
-      if (extension === '.pdf' && fileBuffer.subarray(0, 5).toString('latin1') !== '%PDF-') {
-        const error = new Error('The file signature is not a valid PDF document.');
-        error.status = 422;
-        throw error;
-      }
-
-      if (extension === '.txt') {
+  upload(request, response, async (uploadError) => {
+    if (uploadError) {
+      if (request.file?.path) {
         try {
-          new TextDecoder('utf-8', { fatal: true }).decode(fileBuffer);
-        } catch {
-          const error = new Error('The TXT document is not valid UTF-8 text.');
-          error.status = 422;
-          throw error;
+          await deleteTemporaryDocument(request.file.path);
+        } catch (cleanupError) {
+          console.error('Could not remove a rejected document upload:', cleanupError.message);
         }
       }
+      next(getUploadError(uploadError));
+      return;
+    }
 
-      const middlewareDirectory = path.dirname(fileURLToPath(import.meta.url));
-      const uploadDirectory = path.resolve(middlewareDirectory, '..', '..', 'uploads', 'documents');
-      await mkdir(uploadDirectory, { recursive: true });
+    if (!request.file) {
+      const error = new Error('Choose a PDF or TXT document to upload.');
+      error.status = 400;
+      next(error);
+      return;
+    }
 
-      const uniqueName = `${randomUUID()}${extension}`;
-      const storedPath = path.join(uploadDirectory, uniqueName);
-      await writeFile(storedPath, fileBuffer);
+    const extension = path.extname(request.file.originalname).toLowerCase();
+    const safeFilename = path.basename(request.file.originalname.replace(/\\/g, '/'))
+      .replace(/[\u0000-\u001f\u007f]/g, '')
+      .slice(0, 255);
 
-      request.documentUpload = {
-        originalFilename,
-        mimeType,
+    try {
+      const contents = await readFile(request.file.path);
+      const file = {
         extension,
-        size: fileBuffer.length,
-        storedPath,
-        checksum: createHash('sha256').update(fileBuffer).digest('hex'),
+        originalFilename: safeFilename,
+        mimeType: request.file.mimetype,
+        size: request.file.size,
+        storedPath: request.file.path,
+        checksum: createHash('sha256').update(contents).digest('hex'),
       };
-
+      validateFileContents(file, contents);
+      request.documentUpload = file;
       next();
     } catch (error) {
-      error.status = error.status || 400;
-      next(error);
-    }
-  });
-
-  request.on('aborted', () => {
-    if (!response.headersSent) {
-      const error = new Error('The upload was interrupted.');
-      error.status = 400;
+      try {
+        await deleteTemporaryDocument(request.file.path);
+      } catch (cleanupError) {
+        console.error('Could not remove a rejected document upload:', cleanupError.message);
+      }
       next(error);
     }
   });
@@ -167,5 +151,9 @@ export function requireDocumentUpload(request, response, next) {
 
 export async function deleteTemporaryDocument(filePath) {
   if (!filePath) return;
-  await unlink(filePath).catch(() => {});
+  try {
+    await unlink(filePath);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
 }

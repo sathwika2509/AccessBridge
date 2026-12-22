@@ -9,11 +9,12 @@ function splitDocumentText(text) {
     .filter(Boolean);
 }
 
-export default function DocumentStudio({ readingPreferences = {} }) {
+export default function DocumentStudio({ readingPreferences = {}, readAloudEnabled = true }) {
   const [selectedFile, setSelectedFile] = useState(null);
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('idle');
   const [message, setMessage] = useState('Choose a PDF or TXT document to begin.');
+  const [speechMessage, setSpeechMessage] = useState('');
   const [documentResult, setDocumentResult] = useState(null);
   const [dragActive, setDragActive] = useState(false);
   const [speechStatus, setSpeechStatus] = useState('stopped');
@@ -29,14 +30,23 @@ export default function DocumentStudio({ readingPreferences = {} }) {
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   }, []);
 
-  function selectFile(file) {
-    if (!file) return;
+  useEffect(() => {
+    if (readAloudEnabled) return;
+    utteranceRef.current = null;
+    if (supported) window.speechSynthesis.cancel();
+    setSpeechStatus('stopped');
+  }, [readAloudEnabled, supported]);
 
+  function selectFile(file) {
+    if (!file || status === 'uploading') return;
+
+    stopReadAloud();
     const extension = file.name.toLowerCase().split('.').pop();
     if (extension !== 'pdf' && extension !== 'txt') {
       setStatus('error');
       setMessage('Only PDF and TXT documents are supported.');
       setSelectedFile(null);
+      setDocumentResult(null);
       return;
     }
 
@@ -44,6 +54,7 @@ export default function DocumentStudio({ readingPreferences = {} }) {
       setStatus('error');
       setMessage('The document exceeds the 10 MB upload limit.');
       setSelectedFile(null);
+      setDocumentResult(null);
       return;
     }
 
@@ -84,11 +95,11 @@ export default function DocumentStudio({ readingPreferences = {} }) {
     if (!documentResult?.extractedText) return;
 
     if (!supported) {
-      setStatus('ready');
-      setMessage('Read aloud is not supported in this browser. The extracted text remains available.');
+      setSpeechMessage('Read aloud is not supported in this browser. The extracted text remains available.');
       return;
     }
 
+    setSpeechMessage('');
     window.speechSynthesis.cancel();
     const utterance = new window.SpeechSynthesisUtterance(documentResult.extractedText);
     utterance.rate = readingPreferences.speechRate || 1;
@@ -106,7 +117,7 @@ export default function DocumentStudio({ readingPreferences = {} }) {
       if (utteranceRef.current !== utterance) return;
       utteranceRef.current = null;
       setSpeechStatus('stopped');
-      setMessage('The browser could not read the document aloud. The extracted text remains available.');
+      setSpeechMessage('The browser could not read the document aloud. The extracted text remains available.');
     };
 
     window.speechSynthesis.speak(utterance);
@@ -179,6 +190,7 @@ export default function DocumentStudio({ readingPreferences = {} }) {
 
           <div
             className={`studio-dropzone${dragActive ? ' drag-active' : ''}`}
+            aria-describedby="studio-upload-instructions"
             onDragEnter={(event) => {
               event.preventDefault();
               setDragActive(true);
@@ -196,8 +208,8 @@ export default function DocumentStudio({ readingPreferences = {} }) {
           >
             <span className="studio-upload-icon" aria-hidden="true">Aa</span>
             <strong>Choose a document</strong>
-            <p>PDF or TXT, up to 10 MB</p>
-            <button className="button button-primary" type="button" onClick={() => fileInputRef.current?.click()}>
+            <p id="studio-upload-instructions">PDF or TXT, up to 10 MB</p>
+            <button className="button button-primary" type="button" onClick={() => fileInputRef.current?.click()} disabled={status === 'uploading'}>
               Select document
             </button>
             <input
@@ -205,7 +217,13 @@ export default function DocumentStudio({ readingPreferences = {} }) {
               className="sr-only"
               type="file"
               accept=".pdf,.txt,application/pdf,text/plain"
-              onChange={(event) => selectFile(event.target.files?.[0])}
+              aria-label="Choose a PDF or TXT document"
+              aria-describedby="studio-upload-instructions"
+              onChange={(event) => {
+                selectFile(event.target.files?.[0]);
+                event.target.value = '';
+              }}
+              disabled={status === 'uploading'}
             />
           </div>
 
@@ -227,7 +245,7 @@ export default function DocumentStudio({ readingPreferences = {} }) {
             </div>
           )}
 
-          <p className={`studio-status ${status}`} role={status === 'error' ? 'alert' : 'status'} aria-live="polite">
+          <p className={`studio-status ${status}`} role={status === 'error' ? 'alert' : 'status'} aria-live={status === 'error' ? 'assertive' : 'polite'}>
             {message}
           </p>
         </section>
@@ -238,7 +256,7 @@ export default function DocumentStudio({ readingPreferences = {} }) {
               <p className="eyebrow">Extracted text</p>
               <h2 id="document-heading">{documentResult?.filename || 'Document preview'}</h2>
             </div>
-            {documentResult && (
+            {documentResult && readAloudEnabled && (
               <div className="document-read-controls">
                 <button className="button button-primary" type="button" onClick={startReadAloud} disabled={speechStatus === 'speaking' || speechStatus === 'paused'}>
                   Play
@@ -265,6 +283,15 @@ export default function DocumentStudio({ readingPreferences = {} }) {
               </div>
             )}
           </div>
+          {documentResult && !readAloudEnabled && (
+            <p className="studio-preference-note">Read-aloud controls are hidden by your current preference. Turn them on in Accessibility settings to use them.</p>
+          )}
+          {documentResult && readAloudEnabled && !supported && (
+            <p className="studio-preference-note" role="status">Read aloud is not supported in this browser. The extracted text remains available.</p>
+          )}
+          {speechMessage && readAloudEnabled && (
+            <p className="studio-preference-note" role="status" aria-live="polite">{speechMessage}</p>
+          )}
 
           {documentResult ? (
             <article className="studio-document-content">
